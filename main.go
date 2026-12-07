@@ -82,6 +82,14 @@ GLOBAL FLAGS
   --hubble-addr host:port dial hubble-relay at this address (plaintext gRPC) instead of
                           port-forwarding to its pod; needs no pod RBAC (every command
                           except compat)
+  --config path           read flag defaults from this file (every command except compat)
+
+CONFIG FILE
+  ~/.config/%[1]s/config.toml ($XDG_CONFIG_HOME/%[1]s/config.toml when set)
+  holds flag defaults, keyed by flag name: kubeconfig, hubble-namespace,
+  hubble-addr, debug, and under [ui] addr, templates-dir, probe-images-file.
+  A flag on the command line always wins; unknown keys are errors;
+  enable-probes is flag-only. --debug logs where each value came from.
 
 Run "%[1]s <command> --help" for that command's flags and examples.
 

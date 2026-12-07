@@ -97,6 +97,9 @@ guardbee verdict -n my-app my-candidate.yaml   # what would this break?
 guardbee ui                                     # same engine, in the browser
 ```
 
+Flags you repeat on every run, like `--kubeconfig` or `--hubble-namespace`, can live in
+[`~/.config/guardbee/config.toml`](https://tchellomello.github.io/guardbee/guide/config.html).
+
 ## What's in the box
 
 | Command | What it answers |

@@ -20,6 +20,12 @@ import (
 // slog.Default() emit debug-level diagnostics to stderr.
 var debugLogging bool
 
+// debugFlagGiven records whether stripDebugFlag saw --debug/-D in any form,
+// including --debug=false: the flag never reaches a FlagSet, so this is how
+// applyConfig knows the command line already decided and the config file's
+// debug key must not override it.
+var debugFlagGiven bool
+
 // registerDebugFlag adds --debug/-D to a FlagSet so --help lists it and pflag
 // accepts it if parsed directly without stripDebugFlag.
 func registerDebugFlag(fs *pflag.FlagSet) {
@@ -54,9 +60,11 @@ func stripDebugFlag(args []string) []string {
 		}
 		if a == "--debug" || a == "-D" || a == "--debug=true" {
 			enabled = true
+			debugFlagGiven = true
 			continue
 		}
 		if strings.HasPrefix(a, "--debug=") {
+			debugFlagGiven = true
 			if a == "--debug=false" || a == "--debug=0" {
 				enabled = false
 			}
@@ -85,6 +93,7 @@ type commonFlags struct {
 func registerCommonFlags(fs *pflag.FlagSet) *commonFlags {
 	f := &commonFlags{}
 	registerDebugFlag(fs)
+	registerConfigFlag(fs)
 	registerHubbleNamespaceFlag(fs)
 	fs.StringVar(&f.kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG env or ~/.kube/config)")
 	fs.StringVarP(&f.namespace, "namespace", "n", "", "namespace to scope the query to; omit (or pass --all-namespaces) to query cluster-wide — needed to see the full blast radius of a CiliumClusterwideNetworkPolicy that spans more than one namespace")

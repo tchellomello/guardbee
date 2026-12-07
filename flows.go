@@ -87,6 +87,7 @@ Flags:
 		fmt.Fprintf(os.Stderr, "\nExamples:\n  %[1]s flows -n testing --last 50\n  %[1]s flows -n myapp --follow\n  %[1]s flows -n myapp --verdict DROPPED --drop-reason-desc POLICY_DENIED\n  %[1]s flows -n myapp --from-label reserved:world --to-port 443\n  %[1]s flows --all-namespaces --last 100\n", binName)
 	}
 	_ = fs.Parse(args)
+	mustApplyConfig(fs)
 	checkHubbleAddr("flows")
 	namespace := flags.resolveNamespace()
 	filter, err := filterFlags.parse()

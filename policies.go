@@ -43,6 +43,7 @@ Flags:
 		fmt.Fprintf(os.Stderr, "\nExamples:\n  %[1]s policies -n testing\n  %[1]s policies --all-namespaces\n", binName)
 	}
 	_ = fs.Parse(args)
+	mustApplyConfig(fs)
 	checkHubbleAddr("policies")
 	namespace := flags.resolveNamespace()
 

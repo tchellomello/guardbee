@@ -14,6 +14,7 @@
 - title: Guides
   pages:
     - { title: Run on your cluster, url: run.html }
+    - { title: Config file, url: config.html }
     - { title: Gate PRs in CI, url: ci.html }
     - { title: Connectivity tests, url: tcp-probes.html }
 - title: Reference

@@ -47,6 +47,10 @@ No. Every command reads the cluster and changes nothing: no agent to install, no
 
 GuardBee talks to your cluster's API server, and to Hubble Relay through it (or directly, with `--hubble-addr`). It sends nothing anywhere else. The web UI runs on `127.0.0.1` and keeps drafts and saved policies in your browser; like this site, it loads its fonts from Google Fonts.
 
+## Why does my config file's kubeconfig beat `$KUBECONFIG`?
+
+The [config file](config.html) replaces a flag's built-in default, and `$KUBECONFIG` is part of `--kubeconfig`'s built-in default. So a `kubeconfig` key wins over `$KUBECONFIG`, and only `--kubeconfig` on the command line wins over the key. If you switch clusters with `$KUBECONFIG`, leave `kubeconfig` out of the file, or keep [one file per cluster](config.html#one-file-per-cluster) and pick it with `--config`.
+
 ## Why did I get fewer flows than `--last`?
 
 `--last` is a ceiling. Hubble keeps a small ring buffer of recent flows for the whole cluster, not per namespace, so a quiet namespace may have few flows in it at any moment. Use `--follow` to collect more over time, and filters (`--to-port`, `--to-label`, …) to spend the sample on the traffic you care about.

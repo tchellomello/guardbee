@@ -10,6 +10,7 @@ complete -c guardbee -f -n "__fish_use_subcommand" -a "compat" -d "list version-
 
 complete -c guardbee -l debug -s D -d "enable debug logging to stderr"
 complete -c guardbee -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l kubeconfig -d "path to kubeconfig"
+complete -c guardbee -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l config -r -F -d "config file holding flag defaults"
 complete -c guardbee -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l hubble-namespace -x -d "namespace Cilium is installed in (default kube-system)"
 complete -c guardbee -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l hubble-addr -x -d "dial hubble-relay at this host:port instead of port-forwarding"
 complete -c guardbee -n "__fish_seen_subcommand_from version" -l client -d "don't contact the cluster"

@@ -33,6 +33,7 @@ const versionClusterTimeout = 5 * time.Second
 func runVersion(args []string) {
 	fs := pflag.NewFlagSet("version", pflag.ExitOnError)
 	registerDebugFlag(fs)
+	registerConfigFlag(fs)
 	kubeconfig := fs.String("kubeconfig", "", "path to kubeconfig (default: KUBECONFIG env or ~/.kube/config)")
 	clientOnly := fs.Bool("client", false, "only print this binary's own versions; don't contact the cluster")
 	registerHubbleNamespaceFlag(fs)
@@ -50,6 +51,7 @@ Flags:
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
+	mustApplyConfig(fs)
 	checkHubbleAddr("version")
 
 	fmt.Printf("%s %s\n", binName, version)

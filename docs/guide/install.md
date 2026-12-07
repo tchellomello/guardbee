@@ -153,6 +153,8 @@ With `follows`, GuardBee builds with your system's Go and Node instead of downlo
 | See it catch a real regression in about ten minutes, no cluster needed | [Quickstart](quickstart.html) |
 | Point it at your own cluster | [Run on your cluster](run.html) |
 
+Tip: put flags you repeat on every run (`--kubeconfig`, `--hubble-namespace`, the UI's `--addr`) in the [config file](config.html).
+
 ---
 
 ## Versioning
