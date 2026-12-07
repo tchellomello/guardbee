@@ -103,6 +103,8 @@ func runVerdict(args []string) {
 	var failOnDropped, failOnAllowed, failOnL7, replaceExisting, perPolicy bool
 	var minFlows int
 	var format string
+	var flowsFiles []string
+	fs.StringArrayVar(&flowsFiles, "flows-file", nil, "judge the flows in this capture file ("+binName+" record, or hubble observe -o jsonpb output) instead of Hubble's live buffer; with the capture's own policy snapshot as baseline, no cluster access is needed. Repeatable")
 	fs.BoolVar(&failOnDropped, "fail-on-dropped", false, fmt.Sprintf("exit %d if any sampled flow is NEWLY_DROPPED (for CI)", exitVerdictDropped))
 	fs.BoolVar(&failOnAllowed, "fail-on-allowed", false, fmt.Sprintf("exit %d if any sampled flow is NEWLY_ALLOWED (for CI; a dropped flow outranks it)", exitVerdictAllowed))
 	fs.BoolVar(&failOnL7, "fail-on-l7", false, fmt.Sprintf("exit %d if any sampled flow is L7_CHANGED: allowed at L4 either way, but under different L7 proxy rules (for CI; dropped and newly allowed flows outrank it)", exitVerdictL7))
@@ -185,6 +187,10 @@ Flags:
 		fmt.Fprintf(os.Stderr, "%s verdict: %v\n", binName, err)
 		os.Exit(1)
 	}
+	if len(flowsFiles) > 0 && (follow || !filter.empty()) {
+		fmt.Fprintf(os.Stderr, "%s verdict: --flows-file judges a recorded capture: --follow and the flow filter flags (applied inside Hubble) don't apply to it\n", binName)
+		os.Exit(1)
+	}
 	if follow && (format != formatTable || failOnDropped || failOnAllowed || failOnL7 || minFlows > 0 || perPolicy) {
 		fmt.Fprintf(os.Stderr, "%s verdict: --format json|markdown, --fail-on-dropped, --fail-on-allowed, --fail-on-l7, --min-flows and --per-policy need a one-shot run, not --follow\n", binName)
 		os.Exit(1)
@@ -196,14 +202,6 @@ Flags:
 	start := time.Now()
 	logger := slog.Default()
 
-	core, cilium, cfg, err := newClientsets(flags.kubeconfig)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, binName+" verdict: building clients: %v\n", err)
-		os.Exit(1)
-	}
-	warnOnVersionSkew(core, cfg)
-	target := resolveKubeTarget(flags.kubeconfig, cfg)
-
 	docs, sources, skippedDocs, err := loadCandidateDocs(logger, fs.Args(), os.Stdin, namespace)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, binName+" verdict: %v\n", err)
@@ -213,6 +211,25 @@ Flags:
 	for _, w := range candidateWarnings(flattenCandidateRules(docs)) {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
+
+	var runs []groupRun
+	if len(flowsFiles) > 0 {
+		runs, err = judgeCaptureGroups(logger, flowsFiles, flags.kubeconfig, namespace, showUnchanged, replaceExisting, groups, failOnDropped, failOnAllowed, failOnL7, minFlows, start)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, binName+" verdict: %v\n", err)
+			os.Exit(1)
+		}
+		printVerdictRuns(runs, skippedDocs, perPolicy, format, minFlows)
+		return
+	}
+
+	core, cilium, cfg, err := newClientsets(flags.kubeconfig)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, binName+" verdict: building clients: %v\n", err)
+		os.Exit(1)
+	}
+	warnOnVersionSkew(core, cfg)
+	target := resolveKubeTarget(flags.kubeconfig, cfg)
 
 	if follow {
 		g := groups[0] // --per-policy is rejected with --follow, so there is exactly one
@@ -249,11 +266,18 @@ Flags:
 		return
 	}
 
-	runs, err := judgeCandidateGroups(logger, cilium, core, cfg, namespace, filter, last, showUnchanged, replaceExisting, groups, failOnDropped, failOnAllowed, failOnL7, minFlows, start, target)
+	runs, err = judgeCandidateGroups(logger, cilium, core, cfg, namespace, filter, last, showUnchanged, replaceExisting, groups, failOnDropped, failOnAllowed, failOnL7, minFlows, start, target)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, binName+" verdict: %v\n", err)
 		os.Exit(1)
 	}
+	printVerdictRuns(runs, skippedDocs, perPolicy, format, minFlows)
+}
+
+// printVerdictRuns prints one-shot results in the requested format and
+// exits with the worst run's code — the shared tail of a live and a
+// --flows-file verdict.
+func printVerdictRuns(runs []groupRun, skippedDocs []string, perPolicy bool, format string, minFlows int) {
 	codes := make([]int, len(runs))
 	for i, r := range runs {
 		codes[i] = r.code

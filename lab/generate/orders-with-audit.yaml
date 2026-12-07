@@ -1,0 +1,51 @@
+# The Generate lab's end state (docs/guide/generate-lab.md): the policy
+# "guardbee generate" wrote for app=orders from a few minutes of traffic,
+# plus one ingress rule added by hand for the nightly orders-audit CronJob,
+# which no short recording sees. Evidence comments trimmed; the rules are
+# exactly what generate wrote, so verdict and lab-validate.sh judge the same
+# policy the walkthrough builds.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: "app-orders-generated"
+  namespace: "orders"
+spec:
+  endpointSelector:
+    matchLabels:
+      "app": "orders"
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            "app": "orders-client"
+            "io.kubernetes.pod.namespace": "webapp"
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    # Added by hand: the nightly orders-audit CronJob (03:00), outside
+    # any recording window.
+    - fromEndpoints:
+        - matchLabels:
+            "app": "orders-audit"
+            "io.kubernetes.pod.namespace": "webapp"
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            "app": "postgres"
+            "io.kubernetes.pod.namespace": "postgres"
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            "io.kubernetes.pod.namespace": "kube-system"
+            "k8s-app": "kube-dns"
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP

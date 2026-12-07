@@ -112,7 +112,7 @@ export { expect }
 
 // Tabs stay mounted (CSS-hidden) when not shown, so every locator in a tab
 // must be scoped to what's visible.
-export async function openTab(page: Page, name: 'Verdict' | 'Flows' | 'Policies' | 'Policy Editor') {
+export async function openTab(page: Page, name: 'Verdict' | 'Flows' | 'Policies' | 'Policy Editor' | 'Generate') {
   await page.goto('/')
   await page.getByRole('button', { name, exact: true }).click()
 }

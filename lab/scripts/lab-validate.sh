@@ -9,6 +9,9 @@
 # docs/guide/lab.md). The two candidates are the lab guide's own:
 #   looks-correct.yaml — must regress (exit 2, NEWLY_DROPPED present)
 #   merge-ready.yaml   — must pass clean (exit 0)
+# then the Generate lab (lab/generate/): a policy recorded and generated for
+# orders passes its own checks and fresh traffic, drops the nightly
+# CronJob it never saw (exit 2), and the hand-edited policy fixes that,
 # plus examples/postgres-metrics-http-only.yaml — the scrape newly behind an
 # HTTP rule must be L7_CHANGED (exit 5 with --fail-on-l7)
 # and, with real L7 policies applied (lab/l7/), per-request verdicts: an
@@ -121,6 +124,52 @@ expect_verdict lab/candidates/looks-correct.yaml 2
 echo
 echo "=== lab-validate: merge-ready.yaml must pass clean (exit 0) ==="
 expect_verdict lab/candidates/merge-ready.yaml 0
+echo
+echo "=== lab-validate: the Generate lab (lab/generate/, docs/guide/generate-lab.md) ==="
+# The walkthrough's story, asserted: a policy generated from a minute of
+# orders traffic passes its own checks and a verdict on fresh traffic, yet
+# drops the nightly orders-audit CronJob it never saw; the hand-edited
+# lab/generate/orders-with-audit.yaml lets it through. Recorded forward, not
+# with --since: rewinding the ring can report lost events, which generate
+# rightly refuses (exit 3), so that one case is retried.
+kubectl apply -f lab/generate/orders.yaml
+kubectl -n orders rollout status deployment/orders --timeout=180s
+kubectl -n webapp rollout status deployment/orders-client --timeout=180s
+gen_dir=$(mktemp -d)
+for ((attempt = 1; attempt <= 3; attempt++)); do
+	rm -f "$gen_dir/orders.flows.jsonl.gz"
+	"./$bin" record --kubeconfig "$kubeconfig" -n orders --selector app=orders \
+		--duration 60s -o "$gen_dir/orders.flows.jsonl.gz"
+	got=0
+	"./$bin" generate --kubeconfig "$kubeconfig" -n orders --selector app=orders \
+		--flows-file "$gen_dir/orders.flows.jsonl.gz" >"$gen_dir/generated.yaml" || got=$?
+	[[ $got -ne 3 ]] && break
+	echo "lab-validate: capture reported missing traffic (attempt $attempt/3), recording again..."
+done
+if [[ $got -ne 0 ]]; then
+	echo "FAIL: generate exited $got, expected 0" >&2
+	exit 1
+fi
+for peer in '"app": "orders-client"' '"app": "postgres"' '"k8s-app": "kube-dns"'; do
+	if ! grep -qF "$peer" "$gen_dir/generated.yaml"; then
+		echo "FAIL: generated policy has no rule for $peer:" >&2
+		cat "$gen_dir/generated.yaml" >&2
+		exit 1
+	fi
+done
+if grep -qF '"app": "orders-audit"' "$gen_dir/generated.yaml"; then
+	echo "FAIL: generated policy already allows orders-audit; the CronJob ran during the recording" >&2
+	exit 1
+fi
+echo "PASS: generated policy allows orders-client, postgres and DNS, and not orders-audit"
+NS=orders expect_verdict "$gen_dir/generated.yaml" 0
+kubectl -n webapp create job --from=cronjob/orders-audit orders-audit-now
+kubectl -n webapp wait --for=condition=complete job/orders-audit-now --timeout=120s
+NS=orders expect_verdict "$gen_dir/generated.yaml" 2 --from-label k8s:app=orders-audit
+NS=orders expect_verdict lab/generate/orders-with-audit.yaml 0 --from-label k8s:app=orders-audit
+kubectl delete -f lab/generate/orders.yaml
+kubectl -n webapp delete job orders-audit-now --ignore-not-found
+rm -rf "$gen_dir"
 echo
 echo "=== lab-validate: an HTTP rule on the Prometheus scrape is L7_CHANGED (exit 5) ==="
 # Narrowed to the scrape itself: in an unfiltered 50-flow sample the

@@ -471,6 +471,62 @@ func judgeCandidateGroups(logger *slog.Logger, cilium ciliumclient.Interface, co
 	return runs, nil
 }
 
+// judgeCaptureGroups is judgeCandidateGroups over recorded flows
+// (capture.go) instead of Hubble's live buffer. The baseline is the
+// capture's own snapshot, the policies in force while it was recorded, so no
+// cluster access is needed; a header-less capture falls back to today's live
+// policies. HTTP requests are not judged offline: whether Hubble redacted
+// their URL queries (newHTTPGate) is a property of the live cluster.
+func judgeCaptureGroups(logger *slog.Logger, paths []string, kubeconfig, namespace string, showUnchanged, replaceExisting bool, groups []candidateGroup, failOnDropped, failOnAllowed, failOnL7 bool, minFlows int, start time.Time) ([]groupRun, error) {
+	c, problems, err := readCaptures(paths)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range problems {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", p)
+	}
+	baselineRules, skipped, fromLive, err := captureBaseline(logger, c, namespace, func() (api.Rules, []string, error) {
+		_, cilium, _, err := newClientsets(kubeconfig)
+		if err != nil {
+			return nil, nil, fmt.Errorf("building clients: %v", err)
+		}
+		return fetchBaselineRules(logger, cilium, namespace)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if fromLive {
+		fmt.Fprintln(os.Stderr, "warning: capture has no policy snapshot; judging against today's live policies instead")
+	}
+	warnSkippedBaseline(skipped)
+	httpGate := func() string { return "judged from a capture, where whether Hubble redacted URL queries is unknown" }
+	flows := flowsTouching(c.flows, namespace)
+	var runs []groupRun
+	for _, g := range groups {
+		run, err := judgeGroup(logger, baselineRules, skipped, httpGate, namespace, flowFilter{}, uint64(len(flows)), showUnchanged, replaceExisting, g, flows, failOnDropped, failOnAllowed, failOnL7, minFlows, start, kubeTarget{})
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, *run)
+	}
+	return runs, nil
+}
+
+// flowsTouching keeps the flows with namespace on either side, as the live
+// path's Hubble query does; "" keeps them all.
+func flowsTouching(flows []*flowpb.Flow, namespace string) []*flowpb.Flow {
+	if namespace == "" {
+		return flows
+	}
+	var out []*flowpb.Flow
+	for _, f := range flows {
+		if f.GetSource().GetNamespace() == namespace || f.GetDestination().GetNamespace() == namespace {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func judgeGroup(logger *slog.Logger, baselineRules api.Rules, skipped []string, httpGate func() string, namespace string, filter flowFilter, last uint64, showUnchanged, replaceExisting bool, g candidateGroup, flows []*flowpb.Flow, failOnDropped, failOnAllowed, failOnL7 bool, minFlows int, start time.Time, target kubeTarget) (*groupRun, error) {
 	baselineRuleCount, skipped, replaced, baseline, candidate, err := buildVerdictEnginesFromRules(logger, baselineRules, skipped, g.rules, replaceExisting)
 	if err != nil {

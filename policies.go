@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	ciliumclient "github.com/cilium/cilium/pkg/k8s/client/clientset/versioned"
 	"github.com/cilium/cilium/pkg/policy/api"
 	"github.com/spf13/pflag"
@@ -203,47 +204,67 @@ func needsNodeSelectorOption(err error) bool {
 // policy must not block every verdict in its namespace either, so we skip
 // and say so. Any other parse error stays fatal.
 func fetchBaselineRules(logger *slog.Logger, cilium ciliumclient.Interface, namespace string) (rules api.Rules, skipped []string, err error) {
-	ctx := context.Background()
+	live, err := fetchBaselinePolicies(context.Background(), cilium, namespace)
+	if err != nil {
+		return nil, nil, err
+	}
+	return live.parse(logger, namespace)
+}
 
+// baselinePolicies is the live CNP/CCNP objects fetchBaselineRules parses,
+// kept as objects so a capture file (capture.go) can snapshot exactly what
+// was in force while its flows were recorded and parse it later through this
+// same path, offline.
+type baselinePolicies struct {
+	CNPs  []ciliumv2.CiliumNetworkPolicy            `json:"cnps"`
+	CCNPs []ciliumv2.CiliumClusterwideNetworkPolicy `json:"ccnps"`
+}
+
+func fetchBaselinePolicies(ctx context.Context, cilium ciliumclient.Interface, namespace string) (*baselinePolicies, error) {
 	cnps, err := cilium.CiliumV2().CiliumNetworkPolicies(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, nil, fmt.Errorf("listing CiliumNetworkPolicies in %s: %w", namespaceLabel(namespace), err)
+		return nil, fmt.Errorf("listing CiliumNetworkPolicies in %s: %w", namespaceLabel(namespace), err)
 	}
-	for i := range cnps.Items {
-		parsed, err := cnps.Items[i].Parse(logger, "")
+	ccnps, err := cilium.CiliumV2().CiliumClusterwideNetworkPolicies().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("listing CiliumClusterwideNetworkPolicies: %w", err)
+	}
+	return &baselinePolicies{CNPs: cnps.Items, CCNPs: ccnps.Items}, nil
+}
+
+// parse converts every policy with Cilium's own Parse(), skipping
+// fromNodes/toNodes ones as fetchBaselineRules documents.
+func (b *baselinePolicies) parse(logger *slog.Logger, namespace string) (rules api.Rules, skipped []string, err error) {
+	for i := range b.CNPs {
+		parsed, err := b.CNPs[i].Parse(logger, "")
 		if needsNodeSelectorOption(err) {
-			name := cnps.Items[i].Namespace + "/" + cnps.Items[i].Name
+			name := b.CNPs[i].Namespace + "/" + b.CNPs[i].Name
 			logger.Warn("skipping baseline policy: uses fromNodes/toNodes", "cnp", name)
 			skipped = append(skipped, "CiliumNetworkPolicy "+name)
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("parsing CiliumNetworkPolicy %s: %w", cnps.Items[i].Name, err)
+			return nil, nil, fmt.Errorf("parsing CiliumNetworkPolicy %s: %w", b.CNPs[i].Name, err)
 		}
 		rules = append(rules, parsed...)
 	}
-
-	ccnps, err := cilium.CiliumV2().CiliumClusterwideNetworkPolicies().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, nil, fmt.Errorf("listing CiliumClusterwideNetworkPolicies: %w", err)
-	}
-	for i := range ccnps.Items {
-		parsed, err := ccnps.Items[i].Parse(logger, "")
+	for i := range b.CCNPs {
+		parsed, err := b.CCNPs[i].Parse(logger, "")
 		if needsNodeSelectorOption(err) {
-			logger.Warn("skipping baseline policy: uses fromNodes/toNodes", "ccnp", ccnps.Items[i].Name)
-			skipped = append(skipped, "CiliumClusterwideNetworkPolicy "+ccnps.Items[i].Name)
+			logger.Warn("skipping baseline policy: uses fromNodes/toNodes", "ccnp", b.CCNPs[i].Name)
+			skipped = append(skipped, "CiliumClusterwideNetworkPolicy "+b.CCNPs[i].Name)
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("parsing CiliumClusterwideNetworkPolicy %s: %w", ccnps.Items[i].Name, err)
+			return nil, nil, fmt.Errorf("parsing CiliumClusterwideNetworkPolicy %s: %w", b.CCNPs[i].Name, err)
 		}
 		rules = append(rules, parsed...)
 	}
 
 	logger.Debug("fetched baseline policies",
 		"namespace", namespaceLabel(namespace),
-		"cnps", len(cnps.Items),
-		"ccnps", len(ccnps.Items),
+		"cnps", len(b.CNPs),
+		"ccnps", len(b.CCNPs),
 		"rules", len(rules),
 		"skipped", len(skipped),
 	)

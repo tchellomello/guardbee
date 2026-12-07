@@ -10,6 +10,7 @@
     - { title: Lab, url: lab.html }
     - { title: Lab extras, url: lab-extras.html }
     - { title: Zero-trust lab, url: zero-trust-walkthrough.html }
+    - { title: Generate lab, url: generate-lab.html }
     - { title: Videos, url: videos.html }
 - title: Guides
   pages:

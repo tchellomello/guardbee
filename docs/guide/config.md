@@ -49,10 +49,10 @@ Keys are the flag names without the dashes. Each key sets exactly one flag.
 
 | Key | Flag | Table | Commands | Type | Example |
 |---|---|---|---|---|---|
-| `kubeconfig` | `--kubeconfig` | top level | `policies`, `flows`, `blame`, `verdict`, `ui`, `version` | string | `"/home/me/.kube/homelab"` |
-| `hubble-namespace` | `--hubble-namespace` | top level | `policies`, `flows`, `blame`, `verdict`, `ui`, `version` | string | `"cilium-system"` |
-| `hubble-addr` | `--hubble-addr` | top level | `policies`, `flows`, `blame`, `verdict`, `ui`, `version` | string | `"hubble-relay.cilium-system.svc:80"` |
-| `debug` | `--debug`, `-D` | top level | `policies`, `flows`, `blame`, `verdict`, `ui`, `version` | `true`/`false` | `true` |
+| `kubeconfig` | `--kubeconfig` | top level | `policies`, `flows`, `blame`, `verdict`, `record`, `generate`, `ui`, `version` | string | `"/home/me/.kube/homelab"` |
+| `hubble-namespace` | `--hubble-namespace` | top level | `policies`, `flows`, `blame`, `verdict`, `record`, `generate`, `ui`, `version` | string | `"cilium-system"` |
+| `hubble-addr` | `--hubble-addr` | top level | `policies`, `flows`, `blame`, `verdict`, `record`, `generate`, `ui`, `version` | string | `"hubble-relay.cilium-system.svc:80"` |
+| `debug` | `--debug`, `-D` | top level | `policies`, `flows`, `blame`, `verdict`, `record`, `generate`, `ui`, `version` | `true`/`false` | `true` |
 | `addr` | `--addr` | `[ui]` | `ui` | string | `"127.0.0.1:9000"` |
 | `templates-dir` | `--templates-dir` | `[ui]` | `ui` | string | `"/home/me/guardbee-presets"` |
 | `probe-images-file` | `--probe-images-file` | `[ui]` | `ui` | string | `"/home/me/probe-images.yaml"` |
@@ -62,7 +62,7 @@ Keys are the flag names without the dashes. Each key sets exactly one flag.
 Not keys, on purpose:
 
 - **`enable-probes`**: [refused](#enable-probes-is-not-allowed).
-- **`namespace`**, `all-namespaces`, `--last`, filters and the other per-run flags: they choose what one run looks at. A default namespace in a file would silently change what leaving out `-n` means (cluster-wide).
+- **`namespace`**, `all-namespaces`, `--last`, filters, `record` and `generate`'s own flags (`--selector`, `--duration`, `--output`, ...) and the other per-run flags: they choose what one run looks at. A default namespace in a file would silently change what leaving out `-n` means (cluster-wide).
 
 ### Paths are used as written
 

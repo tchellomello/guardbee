@@ -23,9 +23,12 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	flowpb "github.com/cilium/cilium/api/v1/flow"
@@ -155,6 +158,10 @@ Flags:
 	mux.HandleFunc("GET /api/templates", srv.handleTemplates)
 	mux.HandleFunc("GET /api/version", srv.handleVersion)
 	mux.HandleFunc("GET /api/compat", srv.handleCompat)
+	mux.HandleFunc("POST /api/generate", srv.handleGenerate)
+	mux.HandleFunc("POST /api/generate/capture", srv.handleCaptureUpload)
+	mux.HandleFunc("GET /api/generate/capture/{id}", srv.handleCaptureDownload)
+	mux.HandleFunc("GET /api/generate/record", srv.handleRecordStream)
 	var root http.Handler = http.FileServerFS(static)
 	if probes != nil {
 		root = probeLocalhostRedirect(addr, root)
@@ -175,6 +182,15 @@ Flags:
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+	// Captures hold pod names and IPs: remove the Generate tab's on the
+	// way out rather than leave them in the system temp directory.
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		<-sig
+		srv.removeCaptures()
+		os.Exit(130)
+	}()
 	if err := httpSrv.ListenAndServe(); err != nil {
 		fmt.Fprintf(os.Stderr, binName+" ui: %v\n", err)
 		os.Exit(1)
@@ -290,6 +306,9 @@ type uiServer struct {
 	target    kubeTarget // the cluster the clients above talk to, fixed for the server's lifetime
 	logger    *slog.Logger
 	templates templatesResponse
+
+	captureMu    sync.Mutex
+	captureStore *captureStore // Generate tab's captures, created on first use (ui_generate.go)
 }
 
 // handleTemplates serves the Policy Editor's preset templates (see

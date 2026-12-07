@@ -378,3 +378,4 @@ touched by any of the steps above. Doing the [Lab extras](lab-extras.html)? Tear
 | Run the same checks against your own cluster | [Run on your cluster](run.html) |
 | Fail pull requests that would break real traffic | [Gate PRs in CI](ci.html) |
 | Build a least-privilege policy from default deny, layer by layer | [Zero-trust walkthrough](zero-trust-walkthrough.html) |
+| Generate a policy from recorded traffic, then check and extend it | [Generate lab](generate-lab.html) |

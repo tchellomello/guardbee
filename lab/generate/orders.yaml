@@ -1,0 +1,123 @@
+# Disposable workload for the Generate lab (docs/guide/generate-lab.md):
+# a policy generated from observed traffic, checked in Verdict, then
+# extended by hand for traffic the recording could not see. Reuses the
+# postgres:16-alpine image already pulled by lab-up, so rollout is fast.
+#
+# - orders (namespace: orders): looks up and connects to
+#   postgres.postgres.svc.cluster.local:5432 every 4s (DNS egress on
+#   UDP:53, Postgres egress on TCP:5432) and serves HTTP on TCP:8080.
+#   No network readinessProbe, so no kubelet traffic joins the recording.
+# - orders-client (namespace: webapp): calls orders:8080 every 5s, the
+#   ingress a recording of a few minutes sees.
+# - orders-audit (namespace: webapp): a nightly CronJob that sweeps
+#   orders:8080 at 03:00. A recording of a few minutes never sees it,
+#   which is the point: the lab triggers it by hand to show what a
+#   generated policy does to traffic outside its window.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orders
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  namespace: orders
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orders
+  template:
+    metadata:
+      labels:
+        app: orders
+    spec:
+      containers:
+        - name: orders
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 8080
+              name: http
+          command:
+            - sh
+            - -c
+            - |
+              (while true; do
+                printf 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok' | nc -l -p 8080 >/dev/null 2>&1 || true
+              done) &
+              while true; do
+                pg_isready -h postgres.postgres.svc.cluster.local -p 5432 -t 2 >/dev/null 2>&1 || true
+                sleep 4
+              done
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders
+  namespace: orders
+spec:
+  selector:
+    app: orders
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-client
+  namespace: webapp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orders-client
+  template:
+    metadata:
+      labels:
+        app: orders-client
+    spec:
+      containers:
+        - name: client
+          image: postgres:16-alpine
+          command:
+            - sh
+            - -c
+            - |
+              while true; do
+                wget -q -T 2 -O /dev/null http://orders.orders.svc.cluster.local:8080 || true
+                sleep 5
+              done
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: orders-audit
+  namespace: webapp
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: orders-audit
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: audit
+              image: postgres:16-alpine
+              # A sweep of 20 requests, so one run leaves enough flows for
+              # verdict's --min-flows in lab-validate.sh.
+              command:
+                - sh
+                - -c
+                - |
+                  for i in $(seq 1 20); do
+                    wget -q -T 2 -O /dev/null http://orders.orders.svc.cluster.local:8080 || true
+                    sleep 1
+                  done

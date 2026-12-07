@@ -6,6 +6,7 @@ import { isProbeStage, splitNDJSON, type ProbeStageId } from './shared/probeStag
 import type { ProbeNote } from './shared/probeNotes'
 import type { EgressRule, IngressRule, PolicyModel } from './policy'
 import type { FlowFilterParams } from './shared/flowFilter'
+import { recordErrorMessage } from './shared/generate'
 
 // The flow filter (shared/flowFilter.ts, ui.go's flowFilterParams) rides
 // along as the same top-level keys the CLI flags use: toPod, fromIp, verdict…
@@ -524,4 +525,98 @@ export interface CompatResponse {
 
 export function fetchCompat(): Promise<CompatResponse> {
   return fetch('/api/compat').then((res) => parseErrorOrJSON<CompatResponse>(res))
+}
+
+// Generate tab (../../ui_generate.go). A capture lives server-side under an
+// ID, so regenerating with different exclusions re-reads the same flows.
+export interface CaptureMeta {
+  id: string
+  namespace: string
+  selector: string
+  flows: number
+  start: string
+  problems: string[]
+  name: string
+}
+
+export interface GeneratedEdge {
+  id: string
+  direction: 'ingress' | 'egress'
+  peer: { kind: 'endpoints' | 'entity'; labels?: Record<string, string>; entity?: string }
+  peerName: string
+  protocol: string
+  port: number
+  flows: number
+  firstSeen: string
+  lastSeen: string
+  excluded: boolean
+}
+
+export interface GenerateResult {
+  yaml: string
+  name: string
+  edges: GeneratedEdge[]
+  droppedToday: GeneratedEdge[]
+  observedFlows: number
+  skipped: Record<string, number>
+  from: string
+  to: string
+  selfCheck: { judged: number; newlyDropped: string[] | null; passed: boolean }
+  holdout: { ran: boolean; reason?: string; cut: string; trainFlows: number; testFlows: number; newlyDropped: string[] | null }
+  newEdgesInTail: number
+  refused?: 'self-check' | 'incomplete'
+  notes: string[]
+  problems: string[]
+  skippedBaseline?: string[]
+}
+
+export interface GenerateRequest {
+  captureId: string
+  namespace: string
+  selector: string
+  direction: 'both' | 'ingress' | 'egress'
+  peerLabelKeys: string[]
+  name: string
+  exclude: string[]
+  allowIncomplete: boolean
+}
+
+export function uploadCapture(file: Blob): Promise<CaptureMeta> {
+  return fetch('/api/generate/capture', { method: 'POST', body: file }).then((res) => parseErrorOrJSON<CaptureMeta>(res))
+}
+
+export function runGenerate(req: GenerateRequest): Promise<GenerateResult> {
+  return fetch('/api/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  }).then((res) => parseErrorOrJSON<GenerateResult>(res))
+}
+
+export function captureDownloadURL(id: string): string {
+  return `/api/generate/capture/${encodeURIComponent(id)}`
+}
+
+// Records live over SSE (GET /api/generate/record). Closing the returned
+// EventSource stops the recording server-side and discards it.
+export function recordCapture(
+  namespace: string,
+  selector: string,
+  seconds: number,
+  on: { progress: (flows: number) => void; done: (m: CaptureMeta) => void; error: (msg: string) => void },
+): EventSource {
+  const params = new URLSearchParams({ namespace, selector, seconds: String(seconds) })
+  const es = new EventSource(`/api/generate/record?${params}`)
+  es.addEventListener('progress', (e) => on.progress(JSON.parse((e as MessageEvent).data).flows))
+  es.addEventListener('done', (e) => {
+    es.close()
+    on.done(JSON.parse((e as MessageEvent).data))
+  })
+  // A named "error" event carries the server's message; a plain error
+  // event (no data) is the connection failing, e.g. a 400 before streaming.
+  es.addEventListener('error', (e) => {
+    es.close()
+    on.error(recordErrorMessage((e as MessageEvent).data))
+  })
+  return es
 }

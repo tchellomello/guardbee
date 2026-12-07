@@ -188,6 +188,7 @@ guardbee verdict [-n <namespace>|-A] [--pod|--from-*|--to-*|--verdict|--drop-rea
 | `--pod`, `--from-*`, `--to-*`, `--verdict`, `--drop-reason-desc`, `--type` | Same as `flows`: judge only matching flows. `--verdict` is the flow's verdict *today*, so `--verdict DROPPED` asks which of today's drops the candidate would newly allow |
 | `--replace-existing` | Judge the candidate as replacing a live policy with the same kind, namespace and name, instead of adding it on top |
 | `--per-policy` | Judge each CNP/CCNP document on its own: one section per policy and an overall exit code that is the worst of them. One-shot only |
+| `--flows-file` | Judge the flows in a capture from [`record`](#record) (or `hubble observe -o jsonpb` output) instead of Hubble's live buffer. Repeatable. The baseline is the policy snapshot the capture holds, so no cluster access is needed; HTTP requests are not judged from a capture. Not with `--follow` or the flow filters |
 
 **Output and CI gates**
 
@@ -294,6 +295,70 @@ guardbee verdict -n myapp --replace-existing --fail-on-dropped --min-flows 20 --
 > **Always set `--min-flows` in CI.** A pass only covers flows that were in Hubble's buffer at run time. Without it, an empty sample, or one where every flow is `not simulated` or a reply, has no `NEWLY_DROPPED` row and exits `0`, so a quiet namespace or a wrong `-n` reads as a clean pass. With it, that run exits `3` (inconclusive).
 
 The gate covers only the `CiliumNetworkPolicy`/`CiliumClusterwideNetworkPolicy` documents it judged, including those inside a `List`. Check the `Not judged` line (or `skippedDocuments`) for anything else in the file that `kubectl apply` would still apply, especially a Kubernetes `NetworkPolicy`, which Cilium enforces.
+
+---
+
+## `record`
+
+Records one workload's real traffic to a local capture file, for [`generate`](#generate) and `verdict --flows-file`.
+
+```
+guardbee record -n <namespace> --selector <labels> -o <file> [--duration D | --until T] [--since S]
+```
+
+| Flag | Meaning |
+|---|---|
+| `--selector` | The workload, as `kubectl -l` takes it: `app=checkout`, `tier in (web,api)`. Which pods it selects is decided by Cilium's engine |
+| `-o`, `--output` | Capture file to write; a name ending in `.gz` is compressed. It must not exist yet |
+| `--duration` / `--until` | When to stop; without either, Ctrl+C stops cleanly |
+| `--since` | Also take what Hubble's buffer still holds from this far back (`10m`, or an RFC3339 time). Best effort |
+
+The file holds every flow to or from the selected pods, the CiliumNetworkPolicies and CCNPs in force when recording started, and a record of anything that may be missing: Hubble lost events, nodes hubble-relay reported unavailable, and gaps. A dropped connection to hubble-relay (long recordings outlive a port-forward) is re-established automatically and resumed from just before the last flow; the outage is recorded as a gap. The file is written `0600` and holds pod names and IPs: treat it like logs.
+
+---
+
+## `generate`
+
+Generates a CiliumNetworkPolicy for one workload from its recorded traffic: every TCP/UDP peer and port it was seen using, in either direction.
+
+```
+guardbee generate -n <namespace> --selector <labels> (--flows-file <capture>... | --duration D) [flags] > policy.yaml
+```
+
+| Flag | Meaning |
+|---|---|
+| `--flows-file` | Capture file(s) to generate from. Repeatable |
+| `--duration` | Instead: record live for this long, then generate. The capture is always written too (`--record-to`, default `<namespace>-<time>.flows.jsonl.gz`), so the result can be reproduced |
+| `--direction` | `ingress`, `egress` or `both` (default). Rolling out ingress first is the safer order: egress default deny is the half that breaks DNS, external calls and the API server |
+| `--peer-label-keys` | Label keys to select in-cluster peers by, tried first. Default order: `app.kubernetes.io/name`, `app`, `k8s-app`, `name`, then the service account |
+| `--name` | `metadata.name` of the policy (default: derived from `--selector`) |
+| `--allow-incomplete` | Generate even when the capture says traffic may be missing |
+| `--format` | `yaml` (policy on stdout, report on stderr) or `json` (everything on stdout) |
+
+**How peers are written.** A pod in any namespace is selected by its namespace plus the first preferred label it carries, never by labels that change on every rollout or job run (`pod-template-hash`, `controller-revision-hash`, the StatefulSet pod name, Job labels). Reserved identities become entities (`host`, `remote-node`, `kube-apiserver`, `health`, `ingress`). Anything outside the cluster becomes `toEntities: world` with the exact port, marked in the file for you to narrow before merging: per-IP CIDRs would break as CDN and SaaS addresses rotate. Each rule carries a comment with its evidence (flows, first and last seen), and a rule seen fewer than 3 times is marked `LOW CONFIDENCE`. Traffic dropped today is listed, never allowed.
+
+**What it checks before printing anything.**
+
+| Check | Question it answers |
+|---|---|
+| Self-check | Does the policy keep allowing every flow it was built from? Cilium's own engine judges each one, against the policy snapshot in the capture plus the generated policy. A failure is a GuardBee bug: nothing is printed (exit `2`) |
+| Holdout | Was the window long enough? A policy built from the first 80% of the window is judged on the last 20%; anything it would drop is listed |
+| Saturation | Was the workload still showing new peers at the end? Edges first seen in the last 20% are counted |
+
+> **The self-check proves the translation, not that the policy is safe.** Traffic the recording never saw (cron jobs, failover paths, certificate renewals) is dropped once the policy enforces default deny. Use the holdout and saturation results to decide whether to record longer, and judge the policy again against fresh traffic before merging: `guardbee verdict -n <namespace> policy.yaml`. The [Generate lab](generate-lab.html) shows that loop end to end.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Policy printed |
+| `1` | Error |
+| `2` | Refused: the self-check found a flow the generated policy would drop |
+| `3` | Refused: the capture may be missing traffic (lost events, unavailable nodes, gaps, or the recording was cut short); `--allow-incomplete` accepts it |
+
+### Generate in the UI
+
+The **Generate** tab runs the same pipeline. Enter the namespace and endpoint selector (both autocomplete, as in the other tabs: namespaces from the cluster, `key=value` terms from that namespace's live pods without per-replica labels like `pod-template-hash`; peer label keys suggest the same), then either **Record live** (up to 15 minutes; use `guardbee record` for longer windows) or **Upload capture** (a `record` file fills in the namespace and selector for you; the upload view shows the `guardbee record` and `guardbee generate` commands for your namespace and selector, ready to copy). The tab shows the checks above, the edges with a checkbox each, and the policy: untick an edge and the policy is regenerated and checked again from the same capture. **Check in Verdict** sends it to the Verdict tab, **✎ Edit in Policy Editor** opens it there to add or change rules by hand, and **Download capture** saves the recording for use with the CLI. Captures are kept by the `ui` process in a private temporary directory (the 8 most recent), removed when `ui` is stopped with Ctrl-C or SIGTERM.
+
+The [Generate lab](generate-lab.html) walks through the whole loop on the Lab: record, generate, judge in Verdict, catch a nightly job the recording missed, and add its rule by hand.
 
 ---
 
