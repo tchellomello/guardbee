@@ -230,6 +230,7 @@ Consequences that follow directly from this, non-negotiably:
 ```
 main.go           entry point, subcommand dispatch, --help text
 globals.go        binName (single source of truth for the binary's name — see below)
+config.go         ~/.config/guardbee/config.toml: flag defaults keyed by flag name, applied after fs.Parse to flags the command line didn't set (flag > file > default); unknown keys and enable-probes are errors
 kube.go           shared flags (--namespace/-n, --all-namespaces/-A, --kubeconfig), clientset wiring
 policies.go       `policies` subcommand
 flows.go          `flows` subcommand (hubble-relay port-forward + GetFlows) and `flowFilter`, the filter flags shared with `blame`/`verdict`/the UI
@@ -380,6 +381,15 @@ namespace/candidate for anything beyond what's there.
 - Flag names/semantics mirror hubble CLI's own conventions wherever this
   tool overlaps with it — check hubble's actual flags before inventing a
   different convention for something hubble already named.
+- **Config file rule (`config.go`, docs/guide/config.md):** flags > file >
+  built-in defaults (decided per flag with pflag's `Changed`, applied by
+  `mustApplyConfig` right after `fs.Parse`); unknown keys are errors, never
+  ignored; `enable-probes` is never read from the file (`flagOnlyKeys`).
+  A new flag must either get a `configKeys` entry (keyed by its flag name,
+  under its subcommand's table if it isn't shared) plus a case in
+  `config_test.go` and a row in config.md's key table, or be deliberately
+  left out with the reason stated: per-run flags (`-n`, `--last`, filters)
+  stay out, and anything that changes the cluster goes in `flagOnlyKeys`.
 - "Known v1 simplifications" are stated explicitly in both code comments and
   the README, never silently assumed — if you add a new one, document it the
   same way, in both places.

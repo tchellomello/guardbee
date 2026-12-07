@@ -315,6 +315,7 @@ Flags:
 		fmt.Fprintf(os.Stderr, "\nExamples:\n  %[1]s blame myapp/api\n  %[1]s blame -n myapp api --verdict DROPPED\n  %[1]s blame myapp/netshoot --to-ip 169.254.169.254 --follow\n  %[1]s blame -n myapp --last 100 --format markdown\n  %[1]s blame -A --verdict DROPPED --drop-reason-desc POLICY_DENIED\n", binName)
 	}
 	_ = fs.Parse(args)
+	mustApplyConfig(fs)
 	checkHubbleAddr("blame")
 	filter, err := filterFlags.parse()
 	if err != nil {

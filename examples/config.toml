@@ -1,0 +1,34 @@
+# GuardBee config file: defaults for flags you'd otherwise repeat on every run.
+# Copy to ~/.config/guardbee/config.toml ($XDG_CONFIG_HOME/guardbee/config.toml
+# when $XDG_CONFIG_HOME is set) and keep only the keys you need.
+#
+# Keys are flag names without the dashes. A flag given on the command line
+# always wins; the file only replaces a flag's built-in default. Unknown keys
+# are errors. Paths are used as written: no ~ or $VAR expansion.
+# Guide: https://tchellomello.github.io/guardbee/guide/config.html
+
+# Flags most commands share. Each applies to every command that has the flag
+# (policies, flows, blame, verdict, ui, version; never compat).
+
+# Path to kubeconfig. Set here, it also wins over $KUBECONFIG.
+kubeconfig = "/home/me/.kube/homelab"
+
+# Namespace Cilium is installed in (default kube-system).
+hubble-namespace = "cilium-system"
+
+# Dial hubble-relay directly instead of port-forwarding to its pod.
+# hubble-addr = "hubble-relay.cilium-system.svc:80"
+
+# Debug logging to stderr, including where each of these values came from.
+debug = false
+
+# The ui command's own flags.
+[ui]
+addr = "127.0.0.1:9000"
+# templates-dir = "/home/me/guardbee-presets"
+
+# Only used when ui runs with --enable-probes and without --probe-image.
+# probe-images-file = "/home/me/probe-images.yaml"
+
+# enable-probes is not allowed here: connectivity tests append ephemeral
+# containers to running Pods, so they stay a per-run --enable-probes choice.

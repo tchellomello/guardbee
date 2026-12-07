@@ -48,6 +48,7 @@ func runUI(args []string) {
 	var enableProbes bool
 	var probeImage, probeImagesFile string
 	registerDebugFlag(fs)
+	registerConfigFlag(fs)
 	fs.BoolVar(&enableProbes, "enable-probes", false, "opt in to TCP/UDP connectivity tests that append ephemeral containers to running Pods")
 	fs.StringVar(&probeImage, "probe-image", "", "offer only this timeout/nc image (Python 3 for UDP), repository:tag or repository@sha256:digest (default: the built-in vetted image catalog)")
 	fs.StringVar(&probeImagesFile, "probe-images-file", "", "YAML/JSON catalog of probe images the UI may pick from, replacing the built-in vetted one (see probes/images.yaml)")
@@ -87,6 +88,8 @@ Flags:
 		fmt.Fprintf(os.Stderr, "\nExamples:\n  %[1]s ui\n  %[1]s ui --addr 127.0.0.1:9000\n  %[1]s ui --templates-dir ./my-presets\n  %[1]s ui --enable-probes\n  %[1]s ui --enable-probes --probe-images-file ./probe-images.yaml\n", binName)
 	}
 	_ = fs.Parse(args)
+	fromFile := mustApplyConfig(fs)
+	probeImagesFile = configProbeImagesFile(fromFile, enableProbes, probeImage, probeImagesFile)
 	checkHubbleAddr("ui")
 	probes, err := newProbeBackendFromFlags(enableProbes, probeImage, probeImagesFile)
 	if err == nil && enableProbes {

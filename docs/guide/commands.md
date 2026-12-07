@@ -27,7 +27,14 @@ Every command reads the cluster and changes nothing in it. The only exception is
 | `-A`, `--all-namespaces` | Query cluster-wide instead of one namespace — needed to see a CCNP's full blast radius |
 | `--hubble-namespace` | Namespace Cilium is installed in, where `hubble-relay` runs and `cilium-config` lives (default `kube-system`; every command except `compat`) |
 | `--hubble-addr host:port` | Dial hubble-relay at this address (plaintext gRPC) instead of port-forwarding to its pod, so no `pods` or `pods/portforward` RBAC is needed. Every command except `compat` |
-| `-D`, `--debug` | Debug logging to stderr: Cilium policy distillation, HTTP requests, connectivity-test rejections, and Hubble port-forward/dial traces |
+| `-D`, `--debug` | Debug logging to stderr: Cilium policy distillation, HTTP requests, connectivity-test rejections, Hubble port-forward/dial traces, and where each [config file](config.html) value came from |
+| `--config path` | Read flag defaults from this file instead of the default [config file](config.html) (every command except `compat`) |
+
+### Config file
+
+`~/.config/guardbee/config.toml` (or `$XDG_CONFIG_HOME/guardbee/config.toml`) holds defaults for flags you repeat. **A flag > the file > the built-in default**; unknown keys are errors; `enable-probes` is never read from the file.
+
+Keys: `kubeconfig`, `hubble-namespace`, `hubble-addr`, `debug`, and under `[ui]` `addr`, `templates-dir`, `probe-images-file`. Reference, errors and examples: [Config file](config.html).
 
 ---
 
@@ -305,6 +312,8 @@ guardbee ui [--addr host:port] [--enable-probes [--probe-images-file catalog.yam
 | `--probe-images-file` | YAML/JSON catalog of probe images the UI may pick from, replacing the built-in vetted one |
 | `--probe-image` | Offer only this one image (`repository:tag` or `repository@sha256:digest`) |
 | `--templates-dir` | Directory of generic/ingress/egress CiliumNetworkPolicy YAML presets for the Policy Editor (default: the built-in `templates/`) |
+
+`addr`, `templates-dir` and `probe-images-file` can be set under `[ui]` in the [config file](config.html); `enable-probes` cannot.
 
 <div class="shot">
 <div class="shot-titlebar"><span class="shot-dot red"></span><span class="shot-dot yellow"></span><span class="shot-dot green"></span><span class="shot-label">guardbee ui · verdict</span></div>

@@ -17,6 +17,12 @@ description: RBAC, kubeconfig, and running GuardBee's subcommands against a real
 
   Every command that reaches Relay takes it, including `policies`, `ui` and `version`, which use it for the version-skew check. If you apply `kubernetes/rbac.yaml`, change its two `namespace: kube-system` lines to match.
 
+  To stop repeating it, put it in the [config file](config.html), `~/.config/guardbee/config.toml`:
+
+  ```toml
+  hubble-namespace = "cilium-system"
+  ```
+
 - **A kubeconfig with read access** to your cluster — either your own, or
   a dedicated service account scoped with `kubernetes/rbac.yaml` (this
   repo):
@@ -51,6 +57,8 @@ export KUBECONFIG=/path/to/kubeconfig
 ./guardbee ui
 ./guardbee compat
 ```
+
+A `kubeconfig` key in the [config file](config.html) takes precedence over `$KUBECONFIG`; `--kubeconfig` overrides both.
 
 ### Optional connectivity tests in Verdict
 
