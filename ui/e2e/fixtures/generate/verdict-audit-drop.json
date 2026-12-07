@@ -1,0 +1,49 @@
+{
+ "namespace": "orders",
+ "candidateRuleCount": 1,
+ "baselineRuleCount": 0,
+ "flowsRequested": 50,
+ "flowsSampled": 50,
+ "counts": {
+  "unchanged": 0,
+  "newlyDropped": 50,
+  "newlyAllowed": 0,
+  "l7Changed": 0,
+  "notSimulated": 0,
+  "replySkipped": 0,
+  "total": 50
+ },
+ "rows": [
+  {
+   "baselineAllowed": true,
+   "candidateAllowed": false,
+   "change": "NEWLY_DROPPED",
+   "source": "webapp/orders-audit-now-wsgwj",
+   "destination": "orders/orders-6fdc485dcc-l59d7",
+   "protocol": "TCP",
+   "port": 8080,
+   "count": 50,
+   "explanation": "(currently allowed; this candidate would start blocking it)",
+   "side": "ingress",
+   "sourceLabels": [
+    "k8s:app=orders-audit",
+    "k8s:batch.kubernetes.io/job-name=orders-audit-now",
+    "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=webapp",
+    "k8s:io.cilium.k8s.policy.cluster=default",
+    "k8s:io.cilium.k8s.policy.serviceaccount=default",
+    "k8s:io.kubernetes.pod.namespace=webapp",
+    "k8s:job-name=orders-audit-now"
+   ],
+   "destinationLabels": [
+    "gen:io.cilium.k8s.named-ports=http.TCP.8080",
+    "k8s:app=orders",
+    "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=orders",
+    "k8s:io.cilium.k8s.policy.cluster=default",
+    "k8s:io.cilium.k8s.policy.serviceaccount=default",
+    "k8s:io.kubernetes.pod.namespace=orders"
+   ]
+  }
+ ],
+ "context": "kind-guardbee-lab",
+ "apiServer": "https://127.0.0.1:44305"
+}

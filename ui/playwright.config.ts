@@ -29,5 +29,8 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}/api/version?client=1`,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
+    // SIGTERM, not Playwright's default SIGKILL, so the server removes the
+    // Generate tab's captures from the temp directory on the way out.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
   },
 })

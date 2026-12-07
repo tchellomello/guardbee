@@ -5,7 +5,7 @@ _guardbee_complete() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    subcommands="policies flows blame verdict ui version compat"
+    subcommands="policies flows blame verdict record generate ui version compat"
     common_flags="--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --all-namespaces -A"
     # Flow filters (flowFilter in flows.go), shared by flows, blame and verdict.
     filter_flags="--pod --from-pod --from-label --from-ip --to-pod --to-service --to-label --to-ip --to-port --verdict --drop-reason-desc --type --to-fqdn --http-method --http-path --http-status"
@@ -27,9 +27,23 @@ _guardbee_complete() {
             ;;
         verdict)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "$common_flags $filter_flags --last --follow -f --show-unchanged --format --replace-existing --per-policy --fail-on-dropped --fail-on-allowed --fail-on-l7 --min-flows" -- "$cur"))
+                COMPREPLY=($(compgen -W "$common_flags $filter_flags --last --follow -f --show-unchanged --format --replace-existing --per-policy --fail-on-dropped --fail-on-allowed --fail-on-l7 --min-flows --flows-file" -- "$cur"))
             else
                 COMPREPLY=($(compgen -f -- "$cur"))
+            fi
+            ;;
+        record)
+            if [[ "$prev" == "-o" || "$prev" == "--output" ]]; then
+                COMPREPLY=($(compgen -f -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --output -o --duration --until --since" -- "$cur"))
+            fi
+            ;;
+        generate)
+            if [[ "$prev" == "--flows-file" || "$prev" == "--record-to" ]]; then
+                COMPREPLY=($(compgen -f -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --flows-file --duration --record-to --direction --peer-label-keys --name --allow-incomplete --format" -- "$cur"))
             fi
             ;;
         ui)

@@ -18,7 +18,7 @@ _${fn}_complete() {
     COMPREPLY=()
     cur="\${COMP_WORDS[COMP_CWORD]}"
     prev="\${COMP_WORDS[COMP_CWORD-1]}"
-    subcommands="policies flows blame verdict ui version compat"
+    subcommands="policies flows blame verdict record generate ui version compat"
     common_flags="--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --all-namespaces -A"
     # Flow filters (flowFilter in flows.go), shared by flows, blame and verdict.
     filter_flags="--pod --from-pod --from-label --from-ip --to-pod --to-service --to-label --to-ip --to-port --verdict --drop-reason-desc --type --to-fqdn --http-method --http-path --http-status"
@@ -40,9 +40,23 @@ _${fn}_complete() {
             ;;
         verdict)
             if [[ "\$cur" == -* ]]; then
-                COMPREPLY=(\$(compgen -W "\$common_flags \$filter_flags --last --follow -f --show-unchanged --format --replace-existing --per-policy --fail-on-dropped --fail-on-allowed --fail-on-l7 --min-flows" -- "\$cur"))
+                COMPREPLY=(\$(compgen -W "\$common_flags \$filter_flags --last --follow -f --show-unchanged --format --replace-existing --per-policy --fail-on-dropped --fail-on-allowed --fail-on-l7 --min-flows --flows-file" -- "\$cur"))
             else
                 COMPREPLY=(\$(compgen -f -- "\$cur"))
+            fi
+            ;;
+        record)
+            if [[ "\$prev" == "-o" || "\$prev" == "--output" ]]; then
+                COMPREPLY=(\$(compgen -f -- "\$cur"))
+            else
+                COMPREPLY=(\$(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --output -o --duration --until --since" -- "\$cur"))
+            fi
+            ;;
+        generate)
+            if [[ "\$prev" == "--flows-file" || "\$prev" == "--record-to" ]]; then
+                COMPREPLY=(\$(compgen -f -- "\$cur"))
+            else
+                COMPREPLY=(\$(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --flows-file --duration --record-to --direction --peer-label-keys --name --allow-incomplete --format" -- "\$cur"))
             fi
             ;;
         ui)
@@ -66,17 +80,19 @@ complete -c ${name} -f -n "__fish_use_subcommand" -a "policies" -d "list live Ci
 complete -c ${name} -f -n "__fish_use_subcommand" -a "flows" -d "stream recent Hubble flows for a namespace"
 complete -c ${name} -f -n "__fish_use_subcommand" -a "blame" -d "show which live policy allowed or denied real flows"
 complete -c ${name} -f -n "__fish_use_subcommand" -a "verdict" -d "diff a candidate policy's verdicts against real flows"
+complete -c ${name} -f -n "__fish_use_subcommand" -a "record" -d "record one workload's traffic to a capture file"
+complete -c ${name} -f -n "__fish_use_subcommand" -a "generate" -d "generate a CiliumNetworkPolicy from recorded traffic"
 complete -c ${name} -f -n "__fish_use_subcommand" -a "ui" -d "start a local web UI for flows/verdict"
 complete -c ${name} -f -n "__fish_use_subcommand" -a "version" -d "print binary, pinned engine and cluster Cilium versions"
 complete -c ${name} -f -n "__fish_use_subcommand" -a "compat" -d "list version-gated policy constructs, and why"
 
 complete -c ${name} -l debug -s D -d "enable debug logging to stderr"
-complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l kubeconfig -d "path to kubeconfig"
-complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l config -r -F -d "config file holding flag defaults"
-complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l hubble-namespace -x -d "namespace Cilium is installed in (default kube-system)"
-complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict ui version" -l hubble-addr -x -d "dial hubble-relay at this host:port instead of port-forwarding"
+complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict record generate ui version" -l kubeconfig -d "path to kubeconfig"
+complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict record generate ui version" -l config -r -F -d "config file holding flag defaults"
+complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict record generate ui version" -l hubble-namespace -x -d "namespace Cilium is installed in (default kube-system)"
+complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict record generate ui version" -l hubble-addr -x -d "dial hubble-relay at this host:port instead of port-forwarding"
 complete -c ${name} -n "__fish_seen_subcommand_from version" -l client -d "don't contact the cluster"
-complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict" -l namespace -s n -d "namespace to scope the query to"
+complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict record generate" -l namespace -s n -d "namespace to scope the query to"
 complete -c ${name} -n "__fish_seen_subcommand_from policies flows blame verdict" -l all-namespaces -s A -d "query cluster-wide instead of one namespace"
 complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l last -d "number of flows"
 complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l follow -s f -d "keep streaming/judging until Ctrl+C"
@@ -104,6 +120,18 @@ complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l to-f
 complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l http-method -x -d "only HTTP requests with this method"
 complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l http-path -x -d "only HTTP requests whose path matches this regex"
 complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l http-status -x -d "only HTTP responses with this status code or class (e.g. 5+)"
+complete -c ${name} -n "__fish_seen_subcommand_from verdict generate" -l flows-file -r -F -d "capture file to judge/generate from"
+complete -c ${name} -n "__fish_seen_subcommand_from record generate" -l selector -x -d "label selector of the workload (e.g. app=checkout)"
+complete -c ${name} -n "__fish_seen_subcommand_from record generate" -l duration -x -d "record for this long (e.g. 2h)"
+complete -c ${name} -n "__fish_seen_subcommand_from record" -l output -s o -r -F -d "capture file to write (.gz compresses)"
+complete -c ${name} -n "__fish_seen_subcommand_from record" -l until -x -d "stop at this RFC3339 time"
+complete -c ${name} -n "__fish_seen_subcommand_from record" -l since -x -d "also take Hubble's buffered backlog from this far back"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l record-to -r -F -d "with --duration: capture file to write"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l direction -x -a "ingress egress both" -d "which side to generate"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l peer-label-keys -x -d "label keys to select in-cluster peers by"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l name -x -d "metadata.name of the generated policy"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l allow-incomplete -d "generate even from a capture that may miss traffic"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l format -x -a "yaml json" -d "output format"
 complete -c ${name} -n "__fish_seen_subcommand_from blame" -l format -x -a "table json markdown" -d "output format"
 complete -c ${name} -n "__fish_seen_subcommand_from verdict" -a "(__fish_complete_suffix .yaml)" -d "candidate policy YAML"
 complete -c ${name} -n "__fish_seen_subcommand_from ui" -l addr -d "address to listen on"
@@ -124,6 +152,8 @@ _${fn}() {
     'flows:stream recent Hubble flows for a namespace'
     'blame:show which live policy allowed or denied real flows'
     'verdict:diff a candidate policy'"'"'s verdicts against real flows'
+    'record:record one workload'"'"'s traffic to a capture file'
+    'generate:generate a CiliumNetworkPolicy from recorded traffic'
     'ui:start a local web UI for flows/verdict'
     'version:print binary, pinned engine and cluster Cilium versions'
     'compat:list version-gated policy constructs, and why'
@@ -145,7 +175,13 @@ _${fn}() {
       _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '(-A --all-namespaces)'{-A,--all-namespaces}'[query cluster-wide]' '--last[number of flows]:count:' '(-f --follow)'{-f,--follow}'[keep streaming until Ctrl+C]' '--format[output format]:format:(table json markdown)' '1:[namespace/]pod:' '--pod[only flows where this pod is the source or the destination]:pod:' '--from-pod[only flows from pods with this name prefix]:pod:' '--from-label[only flows from endpoints with this label]:label:' '--from-ip[only flows from this IP or CIDR]:ip:' '--to-pod[only flows to pods with this name prefix]:pod:' '--to-service[only flows to this Service]:service:' '--to-label[only flows to endpoints with this label]:label:' '--to-ip[only flows to this IP or CIDR]:ip:' '--to-port[only flows to this port]:port:' '--verdict[only flows with this observed verdict]:verdict:(FORWARDED DROPPED AUDIT ERROR REDIRECTED TRACED TRANSLATED)' '--drop-reason-desc[only flows dropped for this reason]:reason:' '--type[only events of this Hubble type]:type:(drop debug capture trace l7 agent policy-verdict trace-sock)' '--to-fqdn[only flows to this DNS name]:name:' '--http-method[only HTTP requests with this method]:method:' '--http-path[only HTTP requests whose path matches this regex]:regex:' '--http-status[only HTTP responses with this status code or class]:status:'
       ;;
     verdict)
-      _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '(-A --all-namespaces)'{-A,--all-namespaces}'[query cluster-wide]' '--last[number of flows to sample]:count:' '(-f --follow)'{-f,--follow}'[keep judging until Ctrl+C]' '--show-unchanged[also print UNCHANGED rows]' '--format[output format]:format:(table json markdown)' '--replace-existing[judge the candidate as replacing a same-name live policy]' '--per-policy[judge each policy document on its own]' '--fail-on-dropped[exit 2 if any flow is NEWLY_DROPPED]' '--fail-on-allowed[exit 4 if any flow is NEWLY_ALLOWED]' '--fail-on-l7[exit 5 if any flow is L7_CHANGED]' '--min-flows[exit 3 if fewer flows than this were judged]:count:' '--pod[only flows where this pod is the source or the destination]:pod:' '--from-pod[only flows from pods with this name prefix]:pod:' '--from-label[only flows from endpoints with this label]:label:' '--from-ip[only flows from this IP or CIDR]:ip:' '--to-pod[only flows to pods with this name prefix]:pod:' '--to-service[only flows to this Service]:service:' '--to-label[only flows to endpoints with this label]:label:' '--to-ip[only flows to this IP or CIDR]:ip:' '--to-port[only flows to this port]:port:' '--verdict[only flows with this observed verdict]:verdict:(FORWARDED DROPPED AUDIT ERROR REDIRECTED TRACED TRANSLATED)' '--drop-reason-desc[only flows dropped for this reason]:reason:' '--type[only events of this Hubble type]:type:(drop debug capture trace l7 agent policy-verdict trace-sock)' '--to-fqdn[only flows to this DNS name]:name:' '--http-method[only HTTP requests with this method]:method:' '--http-path[only HTTP requests whose path matches this regex]:regex:' '--http-status[only HTTP responses with this status code or class]:status:' '*:candidate policy YAML:_files -g "*.yaml"'
+      _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '(-A --all-namespaces)'{-A,--all-namespaces}'[query cluster-wide]' '--last[number of flows to sample]:count:' '(-f --follow)'{-f,--follow}'[keep judging until Ctrl+C]' '--show-unchanged[also print UNCHANGED rows]' '--format[output format]:format:(table json markdown)' '--replace-existing[judge the candidate as replacing a same-name live policy]' '--per-policy[judge each policy document on its own]' '--fail-on-dropped[exit 2 if any flow is NEWLY_DROPPED]' '--fail-on-allowed[exit 4 if any flow is NEWLY_ALLOWED]' '--fail-on-l7[exit 5 if any flow is L7_CHANGED]' '--min-flows[exit 3 if fewer flows than this were judged]:count:' '*--flows-file[judge the flows in this capture file]:file:_files' '--pod[only flows where this pod is the source or the destination]:pod:' '--from-pod[only flows from pods with this name prefix]:pod:' '--from-label[only flows from endpoints with this label]:label:' '--from-ip[only flows from this IP or CIDR]:ip:' '--to-pod[only flows to pods with this name prefix]:pod:' '--to-service[only flows to this Service]:service:' '--to-label[only flows to endpoints with this label]:label:' '--to-ip[only flows to this IP or CIDR]:ip:' '--to-port[only flows to this port]:port:' '--verdict[only flows with this observed verdict]:verdict:(FORWARDED DROPPED AUDIT ERROR REDIRECTED TRACED TRANSLATED)' '--drop-reason-desc[only flows dropped for this reason]:reason:' '--type[only events of this Hubble type]:type:(drop debug capture trace l7 agent policy-verdict trace-sock)' '--to-fqdn[only flows to this DNS name]:name:' '--http-method[only HTTP requests with this method]:method:' '--http-path[only HTTP requests whose path matches this regex]:regex:' '--http-status[only HTTP responses with this status code or class]:status:' '*:candidate policy YAML:_files -g "*.yaml"'
+      ;;
+    record)
+      _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '--selector[label selector of the workload]:selector:' '(-o --output)'{-o,--output}'[capture file to write]:file:_files' '--duration[stop after this long]:duration:' '--until[stop at this RFC3339 time]:time:' '--since[also take the buffered backlog from this far back]:since:'
+      ;;
+    generate)
+      _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '--selector[label selector of the workload]:selector:' '*--flows-file[capture file to generate from]:file:_files' '--duration[record live for this long]:duration:' '--record-to[capture file to write with --duration]:file:_files' '--direction[which side to generate]:direction:(ingress egress both)' '--peer-label-keys[label keys to select in-cluster peers by]:keys:' '--name[metadata.name of the generated policy]:name:' '--allow-incomplete[generate even from a capture that may miss traffic]' '--format[output format]:format:(yaml json)'
       ;;
     ui)
       _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '--addr[address to listen on]:address:' '--enable-probes[explicitly enable workload connectivity tests]' '--probe-image[offer only this connectivity test image (tag or digest)]:image:' '--probe-images-file[catalog of probe images the UI may pick from]:file:_files' '--templates-dir[directory of Policy Editor presets]:directory:_files -/'

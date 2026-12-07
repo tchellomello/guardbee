@@ -30,13 +30,26 @@ test, and house style. If a `AGENTS.local.md` exists next to this file
   actual engine. Judges real recent flows twice (baseline live policy vs.
   baseline+candidate) using **Cilium's own `pkg/policy` engine** — not a
   reimplementation — and prints `NEWLY_DROPPED`/`NEWLY_ALLOWED`/`UNCHANGED`.
+- `guardbee record -n <ns> --selector <labels> -o <file>` /
+  `guardbee generate -n <ns> --selector <labels> (--flows-file F | --duration D)`
+  — record one workload's traffic to a local capture (`capture.go`: header
+  with the live CNP/CCNP snapshot, Hubble jsonpb flow lines, trailer with
+  lost events / unavailable nodes / reconnect gaps), then synthesize a CNP
+  from it (`generate.go`). The generator is GuardBee's own code, so its
+  output is parsed by Cilium's `Parse()` and self-checked with the real
+  engine (`buildVerdictEnginesFromRules` + `judgeFetchedFlows`) against the
+  flows it came from; any `NEWLY_DROPPED` refuses the policy (exit 2). A
+  holdout split (first 80% → policy, last 20% judged) and an edge
+  saturation count are reported, not gated. `verdict --flows-file` judges a
+  capture offline against its own snapshot. Design:
+  Obsidian `projects/guardbee/design-2026-12-07.md`.
 - `guardbee ui [--addr host:port]` — milestone 1 web UI: a local HTTP server
   exposing the exact same `computeVerdictWithMode`/`fetchFlows`/`flowAttribution` functions the CLI
   calls, over JSON, for a React/TS frontend. No parallel implementation —
   UI and CLI can't disagree on a verdict for the same input, only present it
   differently.
 
-All five are read-only against the cluster by default. The UI's explicit
+All of these are read-only against the cluster by default (`record` and `generate` only read Hubble and the live policies; their one write is the local capture file). The UI's explicit
 `--enable-probes` opt-in is the exception (images come from a server-side
 catalog — built-in `probes/images.yaml`, `--probe-images-file`, or one
 `--probe-image` — that the browser picks from by id, never by reference):
@@ -225,6 +238,14 @@ Consequences that follow directly from this, non-negotiably:
   `items`, bare items inherit the list's kind minus `List`), so a policy
   wrapped in a `List` can't ship past `--fail-on-dropped` unjudged.
 
+- **`generate` is L3/L4, writes the outside world as `toEntities: world`,
+  and only knows what was recorded** (`generate.go` header comment,
+  how-it-works.md). No `toCIDR` output: the engine does not model ipcache
+  `cidr:` labels, so recorded `reserved:world` traffic never matches a new
+  CIDR rule and the self-check would refuse every such policy — the same
+  blind spot makes a `toCIDR` *candidate* in `verdict` read world traffic as
+  `NEWLY_DROPPED`. The self-check proves translation, not safety.
+
 ## Repo layout
 
 ```
@@ -236,8 +257,12 @@ policies.go       `policies` subcommand
 flows.go          `flows` subcommand (hubble-relay port-forward + GetFlows) and `flowFilter`, the filter flags shared with `blame`/`verdict`/the UI
 blame.go          `blame` subcommand, `flowAttribution` (Hubble's policy attribution, read the way pkg/policy/correlation writes it) and `flowOut`, the flow row shared with the UI
 verdict.go        `verdict` subcommand — the core engine (690 lines, read this first for engine changes)
+capture.go        capture file format (record/generate/verdict --flows-file): header + baseline snapshot, jsonpb flows, quality trailer
+record.go         `record` subcommand, subjectSelector, recordFlows (reconnect loop, LostEvents/NodeStatus accounting)
+generate.go       `generate` subcommand: subjectMatcher (engine-decided selection), edge aggregation, CNP rendering, self-check/holdout
 templates.go      Policy Editor "preset" templates, loaded from templates/*.yaml, not hardcoded data
 ui.go             `ui` subcommand — local HTTP/JSON API over the same verdict/flows functions
+ui_generate.go    Generate tab endpoints: capture upload/download, live record (SSE), generateFromCapture — the CLI's own function
 embed.go          go:embed of ui/dist (Argo CD's own UI packaging pattern)
 colors.go         ANSI color helpers (NO_COLOR-aware, terminal-detecting)
 clusterversion.go runtime Cilium-version detection + skew warning (CLI stderr / GET /api/version)
@@ -247,6 +272,7 @@ flake.nix, nix/package.nix  Nix flake users install from (docs/guide/install.md)
 kubernetes/rbac.yaml  read-only ServiceAccount/ClusterRole for the CLI's own access, validated live
 templates/        generic/ingress/egress CiliumNetworkPolicy YAML presets (real, standalone CNPs)
 examples/         ready-to-run candidate policies matching the self-paced Lab's scenario, plus generic patterns
+lab/generate/     the Generate lab (docs/guide/generate-lab.md): orders workload + nightly CronJob a short recording misses, and the hand-extended policy; lab-validate.sh asserts the story
 probes/images.yaml  built-in vetted probe image catalog (probeimages.go embeds it; --probe-images-file replaces it). List only protocols an image passed live
 ui/               React + TypeScript + Vite + Tailwind + @xyflow/react frontend (milestone 1 web UI)
 ```

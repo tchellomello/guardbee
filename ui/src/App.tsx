@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { CompatButton } from './components/CompatButton'
 import { CompatModal } from './components/CompatModal'
 import { FlowsPanel } from './components/FlowsPanel'
+import { GeneratePanel } from './components/GeneratePanel'
 import { PoliciesPanel } from './components/PoliciesPanel'
 import { PolicyEditorPanel } from './components/PolicyEditorPanel'
 import { VerdictPanel, type VerdictLoad } from './components/VerdictPanel'
@@ -28,7 +29,7 @@ import {
   type SavedPolicy,
 } from './shared/workspace'
 
-type Tab = 'verdict' | 'flows' | 'policies' | 'editor'
+type Tab = 'verdict' | 'flows' | 'policies' | 'editor' | 'generate'
 
 // Draft persistence — the in-progress Policy Editor draft used to live only
 // in React state, so switching browser tabs or an accidental reload threw
@@ -260,6 +261,9 @@ function AppContent() {
               <TabButton active={tab === 'editor'} onClick={() => setTab('editor')}>
                 Policy Editor
               </TabButton>
+              <TabButton active={tab === 'generate'} onClick={() => setTab('generate')}>
+                Generate
+              </TabButton>
             </nav>
             <WorkspaceButton count={savedPolicies.length} onClick={() => setWorkspaceOpen(true)} />
             <CompatButton onClick={() => setCompatModalOpen(true)} />
@@ -322,6 +326,9 @@ function AppContent() {
             originalLiveModel={originalLiveModel}
             onClearOriginalLiveModel={() => setOriginalLiveModel(null)}
           />
+        </div>
+        <div className={tab === 'generate' ? '' : 'hidden'}>
+          <GeneratePanel onSendToVerdict={handleSendToVerdict} onEditInEditor={handleEditCandidateInEditor} />
         </div>
       </main>
     </div>

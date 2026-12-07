@@ -30,6 +30,10 @@ func main() {
 		runBlame(args[1:])
 	case "verdict":
 		runVerdict(args[1:])
+	case "record":
+		runRecord(args[1:])
+	case "generate":
+		runGenerate(args[1:])
 	case "ui":
 		runUI(args[1:])
 	case "version":
@@ -61,6 +65,8 @@ COMMANDS
   flows       Stream recent Hubble flows for a namespace
   blame       Show which live policy allowed or denied real flows (a pod or namespace)
   verdict     Diff a candidate policy's verdicts against real recent flows
+  record      Record one workload's real traffic to a local capture file
+  generate    Generate a CiliumNetworkPolicy for one workload from its recorded traffic
   ui          Start a local web UI for flows/verdict (milestone 1, read-only)
   version     Print the binary's version, its pinned Cilium engine, and the cluster's Cilium version
   compat      List version-gated policy constructs GuardBee knows about, and why

@@ -1,0 +1,19 @@
+{
+ "namespace": "orders",
+ "candidateRuleCount": 1,
+ "baselineRuleCount": 0,
+ "flowsRequested": 50,
+ "flowsSampled": 50,
+ "counts": {
+  "unchanged": 50,
+  "newlyDropped": 0,
+  "newlyAllowed": 0,
+  "l7Changed": 0,
+  "notSimulated": 0,
+  "replySkipped": 0,
+  "total": 50
+ },
+ "rows": [],
+ "context": "kind-guardbee-lab",
+ "apiServer": "https://127.0.0.1:44305"
+}
