@@ -42,6 +42,7 @@ import {
   type IngressRule,
   type IngressRulePreset,
   type PolicyModel,
+  type PortRule,
 } from '../policy'
 import { useTheme } from '../theme'
 
@@ -959,7 +960,7 @@ function buildGraph(
     })
 
     const portsLabel = rule.toPorts.length > 0
-      ? rule.toPorts.map((p) => `${p.protocol}:${p.port}`).join(', ')
+      ? rule.toPorts.map(portWithL7Label).join(', ')
       : 'ANY'
 
     initialEdges.push({
@@ -1016,11 +1017,13 @@ function buildGraph(
     const cidrs = rule.toCIDRs.join(', ')
     const entities = rule.toEntities.join(', ')
     const services = rule.toServices.map((s) => `${s.serviceName}${s.namespace ? `.${s.namespace}` : ''}`).join(', ')
+    const fqdns = (rule.toFQDNs ?? []).map((f) => f.matchName || f.matchPattern).filter(Boolean).join(', ')
     const desc = [
       endpoints,
       cidrs ? `CIDR: ${cidrs}` : '',
       entities ? `Entities: ${entities}` : '',
       services ? `Services: ${services}` : '',
+      fqdns ? `FQDN: ${fqdns}` : '',
     ]
       .filter(Boolean)
       .join(' | ') || 'To any peer'
@@ -1068,7 +1071,7 @@ function buildGraph(
     })
 
     const portsLabel = rule.toPorts.length > 0
-      ? rule.toPorts.map((p) => `${p.protocol}:${p.port}`).join(', ')
+      ? rule.toPorts.map(portWithL7Label).join(', ')
       : 'ANY'
 
     initialEdges.push({
@@ -1120,4 +1123,13 @@ function buildGraph(
   })
 
   return { initialNodes, initialEdges }
+}
+
+// "TCP:8080 (HTTP ×2)": the edge label says a port is L7-filtered, so a
+// path-restricted port doesn't read like a fully open one.
+function portWithL7Label(p: PortRule): string {
+  const base = `${p.protocol}:${p.port}`
+  if (p.http?.length) return `${base} (HTTP ×${p.http.length})`
+  if (p.dns?.length) return `${base} (DNS ×${p.dns.length})`
+  return base
 }

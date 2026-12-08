@@ -16,6 +16,9 @@ import {
   resultNotes,
   secondsLeft,
   toggleExcluded,
+  edgeL7,
+  hasFQDNEdges,
+  visibilityCommand,
 } from './generate'
 
 const edge = (id: string): GeneratedEdge => ({
@@ -29,6 +32,8 @@ const edge = (id: string): GeneratedEdge => ({
   firstSeen: '2026-12-07T17:21:24Z',
   lastSeen: '2026-12-07T17:23:45Z',
   excluded: false,
+  dns: false,
+  http: [],
 })
 
 function result(over: Partial<GenerateResult> = {}): GenerateResult {
@@ -178,5 +183,44 @@ describe('editInEditor', () => {
   it('turns a failed parse request into a reason', async () => {
     expect(await editInEditor('a: 1', async () => { throw new Error('HTTP 500') })).toEqual({ yaml: 'a: 1', reason: 'HTTP 500' })
     expect(await editInEditor('a: 1', async () => { throw 'boom' })).toEqual({ yaml: 'a: 1', reason: 'boom' })
+  })
+})
+
+describe('edgeL7', () => {
+  it('lists recorded HTTP requests, marking paths seen with a query', () => {
+    const e = {
+      ...edge('a'),
+      http: [
+        { method: 'GET', path: '/orders', query: true, requests: 3 },
+        { method: 'POST', path: '/orders', query: false, requests: 1 },
+      ],
+    }
+    expect(edgeL7(e, false)).toEqual(['GET /orders?…', 'POST /orders'])
+  })
+  it('names the DNS rule only when the policy has toFQDNs rules', () => {
+    const e = { ...edge('dns'), dns: true }
+    expect(edgeL7(e, true)).toEqual(['DNS (any name, through the proxy)'])
+    expect(edgeL7(e, false)).toEqual([])
+  })
+})
+
+describe('hasFQDNEdges', () => {
+  const fqdn = { ...edge('f'), direction: 'egress' as const, peer: { kind: 'fqdn' as const, name: 'api.example.com' } }
+  it('counts only included toFQDNs edges', () => {
+    expect(hasFQDNEdges([edge('a'), fqdn])).toBe(true)
+    expect(hasFQDNEdges([edge('a'), { ...fqdn, excluded: true }])).toBe(false)
+  })
+})
+
+describe('visibilityCommand', () => {
+  it('fills the form in and repeats --http-port', () => {
+    expect(visibilityCommand('orders', 'app=orders', '8080, 80')).toBe(
+      'guardbee generate -n orders --selector app=orders --visibility-policy --http-port 8080 --http-port 80 > visibility.yaml',
+    )
+  })
+  it('keeps placeholders and quotes what the shell would split', () => {
+    expect(visibilityCommand('', 'app in (a,b)', '')).toBe(
+      "guardbee generate -n <namespace> --selector 'app in (a,b)' --visibility-policy > visibility.yaml",
+    )
   })
 })

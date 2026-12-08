@@ -41,8 +41,11 @@ test, and house style. If a `AGENTS.local.md` exists next to this file
   flows it came from; any `NEWLY_DROPPED` refuses the policy (exit 2). A
   holdout split (first 80% → policy, last 20% judged) and an edge
   saturation count are reported, not gated. `verdict --flows-file` judges a
-  capture offline against its own snapshot. Design:
-  Obsidian `projects/guardbee/design-2026-12-07.md`.
+  capture offline against its own snapshot. Recorded DNS names and HTTP
+  requests become `toFQDNs`/`http` rules (`generate_l7.go`); Hubble has them
+  only behind Cilium's proxy, so `generate --visibility-policy` prints an
+  allow-all policy (same name as the generated one) that the user applies
+  while recording. Design: Obsidian `projects/guardbee/design-2026-12-07.md`.
 - `guardbee ui [--addr host:port]` — milestone 1 web UI: a local HTTP server
   exposing the exact same `computeVerdictWithMode`/`fetchFlows`/`flowAttribution` functions the CLI
   calls, over JSON, for a React/TS frontend. No parallel implementation —
@@ -238,9 +241,16 @@ Consequences that follow directly from this, non-negotiably:
   `items`, bare items inherit the list's kind minus `List`), so a policy
   wrapped in a `List` can't ship past `--fail-on-dropped` unjudged.
 
-- **`generate` is L3/L4, writes the outside world as `toEntities: world`,
-  and only knows what was recorded** (`generate.go` header comment,
-  how-it-works.md). No `toCIDR` output: the engine does not model ipcache
+- **`generate` writes L7 only for what the proxy saw, writes unnamed
+  outside traffic as `toEntities: world`, and only knows what was
+  recorded** (`generate.go` header comment, how-it-works.md). Names are
+  exact `matchName`, HTTP rules the recorded method + exact path, never
+  generalized; no HTTP rules when Hubble redacts URL queries or the capture
+  predates `httpNotJudged`. Every judgment (self-check, holdout, the
+  user's `verdict --replace-existing`) treats the generated policy as
+  replacing the same-name visibility policy: judged on top of it, an
+  allow-all policy, every flow would pass. `REDIRECTED` flows count as
+  forwarded (the L4 half of proxied traffic). No `toCIDR` output: the engine does not model ipcache
   `cidr:` labels, so recorded `reserved:world` traffic never matches a new
   CIDR rule and the self-check would refuse every such policy — the same
   blind spot makes a `toCIDR` *candidate* in `verdict` read world traffic as
@@ -260,6 +270,7 @@ verdict.go        `verdict` subcommand — the core engine (690 lines, read this
 capture.go        capture file format (record/generate/verdict --flows-file): header + baseline snapshot, jsonpb flows, quality trailer
 record.go         `record` subcommand, subjectSelector, recordFlows (reconnect loop, LostEvents/NodeStatus accounting)
 generate.go       `generate` subcommand: subjectMatcher (engine-decided selection), edge aggregation, CNP rendering, self-check/holdout
+generate_l7.go    names/paths from recorded L7 (toFQDNs, http rules), the --visibility-policy renderer, --http-port parsing
 templates.go      Policy Editor "preset" templates, loaded from templates/*.yaml, not hardcoded data
 ui.go             `ui` subcommand — local HTTP/JSON API over the same verdict/flows functions
 ui_generate.go    Generate tab endpoints: capture upload/download, live record (SSE), generateFromCapture — the CLI's own function

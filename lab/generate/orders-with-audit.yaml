@@ -1,9 +1,11 @@
 # The Generate lab's end state (docs/guide/generate-lab.md): the policy
-# "guardbee generate" wrote for app=orders from a few minutes of traffic,
-# plus one ingress rule added by hand for the nightly orders-audit CronJob,
-# which no short recording sees. Evidence comments trimmed; the rules are
-# exactly what generate wrote, so verdict and lab-validate.sh judge the same
-# policy the walkthrough builds.
+# "guardbee generate" wrote for app=orders from a few minutes of traffic
+# recorded under the visibility policy (so with its DNS name and HTTP
+# paths), plus one ingress rule added by hand for the nightly orders-audit
+# CronJob, which no short recording sees. Evidence comments trimmed; the
+# rules are exactly what generate wrote, so verdict and lab-validate.sh
+# judge the same policy the walkthrough builds. Same name as the visibility
+# policy: applying this file replaces it.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -22,8 +24,14 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+          rules:
+            http:
+              - method: "GET"
+                path: "/orders(\\?.*)?"
+              - method: "POST"
+                path: "/orders"
     # Added by hand: the nightly orders-audit CronJob (03:00), outside
-    # any recording window.
+    # any recording window, and only the one path it calls.
     - fromEndpoints:
         - matchLabels:
             "app": "orders-audit"
@@ -32,6 +40,10 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+          rules:
+            http:
+              - method: "GET"
+                path: "/orders/export"
   egress:
     - toEndpoints:
         - matchLabels:
@@ -49,3 +61,12 @@ spec:
         - ports:
             - port: "53"
               protocol: UDP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: "example.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

@@ -393,7 +393,7 @@ func TestPrintGenerateReportOnLabCaptures(t *testing.T) {
 	}
 
 	quiet := report(gen("orders.flows.jsonl.gz"))
-	for _, want := range []string{"3 edge(s)", "Self-check passed:", "Holdout passed:", "Saturated: no new edge"} {
+	for _, want := range []string{"4 edge(s)", "Self-check passed:", "Holdout passed:", "Saturated: no new edge"} {
 		if !strings.Contains(quiet, want) {
 			t.Errorf("quiet window report lacks %q:\n%s", want, quiet)
 		}

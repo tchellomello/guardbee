@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   captureDownloadURL,
   fetchNamespaces,
+  fetchVisibilityPolicy,
   recordCapture,
   runGenerate,
   uploadCapture,
@@ -28,7 +29,9 @@ import {
   checkLines,
   clampSeconds,
   cliCommands,
+  edgeL7,
   editInEditor,
+  hasFQDNEdges,
   peerLabelKeySuggestions,
   selectorSuggestions,
   formatSeen,
@@ -36,6 +39,7 @@ import {
   resultNotes,
   secondsLeft,
   toggleExcluded,
+  visibilityCommand,
   type CheckState,
   type EditError,
 } from '../shared/generate'
@@ -258,6 +262,7 @@ export function GeneratePanel({ onSendToVerdict, onEditInEditor }: GeneratePanel
         </div>
 
         <SectionLabel>Traffic</SectionLabel>
+        <VisibilityBox namespace={namespace} selector={selector} name={name} onSendToVerdict={onSendToVerdict} />
         <div role="radiogroup" aria-label="Traffic source" className="flex flex-wrap gap-2">
           {(
             [
@@ -484,11 +489,11 @@ function GenerateResultView({
           Edges · {included} of {result.edges.length} allowed
         </SectionLabel>
         <p className="text-xs text-ink-faint">Untick an edge to leave it out of the policy; the policy is regenerated and checked again.</p>
-        <EdgeTable edges={result.edges} exclude={exclude} disabled={generating} onToggle={onToggleEdge} />
+        <EdgeTable edges={result.edges} hasFQDN={hasFQDNEdges(result.edges)} exclude={exclude} disabled={generating} onToggle={onToggleEdge} />
         {result.droppedToday.length > 0 && (
           <>
             <p className="pt-2 text-xs font-semibold text-ink-dim">Dropped today, never allowed</p>
-            <EdgeTable edges={result.droppedToday} />
+            <EdgeTable edges={result.droppedToday} hasFQDN={false} />
           </>
         )}
       </div>
@@ -552,11 +557,13 @@ function CheckItem({ state, children }: { state: CheckState; children: React.Rea
 
 function EdgeTable({
   edges,
+  hasFQDN,
   exclude,
   disabled,
   onToggle,
 }: {
   edges: GeneratedEdge[]
+  hasFQDN: boolean
   exclude?: string[]
   disabled?: boolean
   onToggle?: (id: string) => void
@@ -566,7 +573,7 @@ function EdgeTable({
       <table className="w-full min-w-[640px] text-left text-sm">
         <thead className="border-b border-line bg-panel-raised">
           <tr>
-            {[onToggle ? 'Allow' : '', 'Direction', 'Peer', 'Port', 'Flows', 'Last seen'].map((h, i) => (
+            {[onToggle ? 'Allow' : '', 'Direction', 'Peer', 'Port', 'L7 rules', 'Flows', 'Last seen'].map((h, i) => (
               <th key={i} className="px-3 py-2 text-[0.65rem] font-semibold tracking-[0.1em] text-ink-dim uppercase">
                 {h}
               </th>
@@ -591,10 +598,16 @@ function EdgeTable({
               <td className="px-3 py-2 text-xs text-ink-dim">{e.direction === 'ingress' ? '← ingress' : '→ egress'}</td>
               <td className="px-3 py-2 font-mono text-xs text-ink">
                 {e.peerName}
+                {e.peer.kind === 'fqdn' && <span className="ml-2 text-[0.65rem] text-ink-faint">DNS name</span>}
                 {e.flows < LOW_CONFIDENCE_FLOWS && <span className="ml-2 text-[0.65rem] text-allow">low confidence</span>}
               </td>
               <td className="px-3 py-2 font-mono text-xs text-ink">
                 {e.protocol}/{e.port}
+              </td>
+              <td className="px-3 py-2 font-mono text-xs text-ink-dim" data-testid="edge-l7">
+                {edgeL7(e, hasFQDN).map((l) => (
+                  <div key={l}>{l}</div>
+                ))}
               </td>
               <td className="px-3 py-2 font-mono text-xs text-ink">{e.flows}</td>
               <td className="px-3 py-2 font-mono text-xs text-ink-dim">{formatSeen(e.lastSeen)}</td>
@@ -638,5 +651,97 @@ function CommandLine({ label, text, copied, onCopy }: { label: string; text: str
         {copied ? 'Copied' : 'Copy'}
       </button>
     </div>
+  )
+}
+
+// DNS names and HTTP paths only reach Hubble for traffic Cilium's proxy
+// handles, so recording them takes a policy that sends DNS (and HTTP on the
+// ports given) through it while allowing everything: generate.go
+// visibilityPolicy, rendered here and applied by the user, never by GuardBee.
+function VisibilityBox({
+  namespace,
+  selector,
+  name,
+  onSendToVerdict,
+}: {
+  namespace: string
+  selector: string
+  name: string
+  onSendToVerdict: (namespace: string, yaml: string) => void
+}) {
+  const [httpPorts, setHttpPorts] = useState('')
+  const [yaml, setYaml] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+  const ready = namespace.trim() !== '' && selector.trim() !== ''
+  const command = visibilityCommand(namespace, selector, httpPorts)
+
+  async function show() {
+    setError(null)
+    try {
+      setYaml((await fetchVisibilityPolicy(namespace.trim(), selector.trim(), name.trim(), httpPorts)).yaml)
+    } catch (err) {
+      setYaml(null)
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+  async function copy(key: string, text: string) {
+    await navigator.clipboard.writeText(text)
+    setCopied(key)
+    setTimeout(() => setCopied(null), 1500)
+  }
+
+  return (
+    <details className="border border-line bg-panel-raised/50 p-4 text-xs text-ink-dim" data-testid="visibility-box">
+      <summary className="cursor-pointer font-semibold text-ink">Record DNS names and HTTP paths</summary>
+      <div className="mt-3 space-y-3">
+        <p>
+          Hubble only sees names and paths for traffic Cilium's proxy handles. Apply this policy before recording: it allows
+          everything, and sends DNS (and HTTP on the ports below) through the proxy. Then outside destinations become{' '}
+          <code className="font-mono">toFQDNs</code> by exact name, and HTTP requests become rules by method and exact path. It has
+          the generated policy's name, so applying the generated policy replaces it.
+        </p>
+        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-[minmax(0,16rem)_auto]">
+          <Field label="HTTP ports (optional)">
+            <input
+              type="text"
+              value={httpPorts}
+              onChange={(e) => setHttpPorts(e.target.value)}
+              placeholder="8080, 80"
+              className={`${INPUT} font-mono`}
+            />
+          </Field>
+          <button type="button" onClick={show} disabled={!ready} className={SECONDARY}>
+            Show visibility policy
+          </button>
+        </div>
+        {error && (
+          <p role="alert" className="text-drop">
+            {error}
+          </p>
+        )}
+        {yaml && (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" onClick={() => copy('yaml', yaml)} className={TEXT_ACTION}>
+                {copied === 'yaml' ? 'Copied' : 'Copy'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onSendToVerdict(namespace.trim(), yaml)}
+                title="Check first that it drops nothing: expect 0 newly dropped"
+                className={SECONDARY}
+              >
+                Check in Verdict
+              </button>
+            </div>
+            <pre data-testid="visibility-yaml" className="max-h-80 overflow-auto border border-line bg-void p-3 font-mono text-ink">
+              {yaml}
+            </pre>
+          </>
+        )}
+        <CommandLine label="visibility" text={command} copied={copied === 'cmd'} onCopy={() => copy('cmd', command)} />
+      </div>
+    </details>
   )
 }
