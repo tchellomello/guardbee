@@ -286,6 +286,8 @@ func recordCapture(ctx context.Context, logger *slog.Logger, core kubernetes.Int
 	if v := detectClusterCiliumVersion(ctx, core, cfg); v.detected != "" {
 		h.ClusterCilium = v.detected
 	}
+	httpNotJudged := newHTTPGate(core)()
+	h.HTTPNotJudged = &httpNotJudged
 	w, err := createCapture(path, h)
 	if err != nil {
 		return nil, err

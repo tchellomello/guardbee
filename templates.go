@@ -58,6 +58,27 @@ const templateNamespaceLabelKey = "io.kubernetes.pod.namespace"
 type templatePortRule struct {
 	Port     string `json:"port"`
 	Protocol string `json:"protocol"`
+	// HTTP/DNS are this port's L7 rules (rules.http / rules.dns); at most
+	// one is set, as Cilium allows one L7 parser per port. A toPorts entry
+	// listing several ports gives each of them its rules: the same
+	// policy, as Cilium builds one L4Filter per port either way.
+	HTTP []templateHTTPRule  `json:"http,omitempty"`
+	DNS  []templateFQDNMatch `json:"dns,omitempty"`
+}
+
+// templateHTTPRule is the part of api.PortRuleHTTP the editor edits:
+// method and path. Rules with host, headers or headerMatches don't fit
+// (portRulesFitEditorModel), so they are never silently dropped.
+type templateHTTPRule struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
+
+// templateFQDNMatch mirrors api.FQDNSelector (toFQDNs) and api.PortRuleDNS
+// (rules.dns), which is the same struct.
+type templateFQDNMatch struct {
+	MatchName    string `json:"matchName,omitempty"`
+	MatchPattern string `json:"matchPattern,omitempty"`
 }
 
 type templateEndpointSelector struct {
@@ -91,6 +112,7 @@ type templateEgressRule struct {
 	ToCIDRs     []string                   `json:"toCIDRs"`
 	ToEntities  []string                   `json:"toEntities"`
 	ToServices  []templateServiceRef       `json:"toServices"`
+	ToFQDNs     []templateFQDNMatch        `json:"toFQDNs,omitempty"`
 	ToPorts     []templatePortRule         `json:"toPorts"`
 	// Deny: see templateIngressRule.Deny.
 	Deny bool `json:"deny,omitempty"`
@@ -419,7 +441,16 @@ func convertPortRules(prs []api.PortRule) []templatePortRule {
 			if proto == "" {
 				proto = "ANY"
 			}
-			out = append(out, templatePortRule{Port: p.Port, Protocol: proto})
+			tp := templatePortRule{Port: p.Port, Protocol: proto}
+			if pr.Rules != nil {
+				for _, h := range pr.Rules.HTTP {
+					tp.HTTP = append(tp.HTTP, templateHTTPRule{Method: h.Method, Path: h.Path})
+				}
+				for _, d := range pr.Rules.DNS {
+					tp.DNS = append(tp.DNS, templateFQDNMatch{MatchName: d.MatchName, MatchPattern: d.MatchPattern})
+				}
+			}
+			out = append(out, tp)
 		}
 	}
 	return out
@@ -460,6 +491,9 @@ func convertEgressRule(r api.EgressRule) templateEgressRule {
 	}
 	for _, e := range r.ToEntities {
 		out.ToEntities = append(out.ToEntities, string(e))
+	}
+	for _, f := range r.ToFQDNs {
+		out.ToFQDNs = append(out.ToFQDNs, templateFQDNMatch{MatchName: f.MatchName, MatchPattern: f.MatchPattern})
 	}
 	for _, svc := range r.ToServices {
 		// Only the K8sService{name, namespace} form round-trips — a
@@ -615,13 +649,25 @@ func defaultDenyFits(got *bool, denyOnly bool) bool {
 	return got == nil
 }
 
-// portRulesFitEditorModel: every port rule is bare ports, which is all
-// templatePortRule carries.
+// portRulesFitEditorModel: every port rule is ports plus, at most, HTTP
+// rules by method and path or DNS rules, which is all templatePortRule
+// carries. SNI, TLS, Envoy listeners and HTTP host/header matching would
+// be dropped on regeneration, silently opening the port wider.
 func portRulesFitEditorModel(prs api.PortRules) bool {
 	for _, pr := range prs {
-		if (pr.Rules != nil && !pr.Rules.IsEmpty()) || len(pr.ServerNames) > 0 || pr.Listener != nil ||
-			pr.TerminatingTLS != nil || pr.OriginatingTLS != nil {
+		if len(pr.ServerNames) > 0 || pr.Listener != nil || pr.TerminatingTLS != nil || pr.OriginatingTLS != nil {
 			return false
+		}
+		if pr.Rules == nil {
+			continue
+		}
+		if len(pr.Rules.HTTP) > 0 && len(pr.Rules.DNS) > 0 {
+			return false
+		}
+		for _, h := range pr.Rules.HTTP {
+			if h.Host != "" || len(h.Headers) > 0 || len(h.HeaderMatches) > 0 {
+				return false
+			}
 		}
 	}
 	return true
@@ -656,16 +702,16 @@ func policyFitsEditorModel(rule *api.Rule) bool {
 			return false
 		}
 	}
-	// The editor's port model is port + protocol only: L7 rules (HTTP/DNS),
-	// SNI, TLS and Envoy listeners, and toFQDNs peers would be dropped on
-	// regeneration, silently opening the port up to every request.
+	// What the port model can't carry (portRulesFitEditorModel) would be
+	// dropped on regeneration, silently opening the port up to every
+	// request. toFQDNs fits: templateFQDNMatch is the whole selector.
 	for _, r := range rule.Ingress {
 		if !portRulesFitEditorModel(r.ToPorts) {
 			return false
 		}
 	}
 	for _, r := range rule.Egress {
-		if len(r.ToFQDNs) > 0 || !portRulesFitEditorModel(r.ToPorts) {
+		if !portRulesFitEditorModel(r.ToPorts) {
 			return false
 		}
 	}

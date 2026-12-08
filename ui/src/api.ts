@@ -542,7 +542,7 @@ export interface CaptureMeta {
 export interface GeneratedEdge {
   id: string
   direction: 'ingress' | 'egress'
-  peer: { kind: 'endpoints' | 'entity'; labels?: Record<string, string>; entity?: string }
+  peer: { kind: 'endpoints' | 'fqdn' | 'entity'; labels?: Record<string, string>; entity?: string; name?: string }
   peerName: string
   protocol: string
   port: number
@@ -550,6 +550,17 @@ export interface GeneratedEdge {
   firstSeen: string
   lastSeen: string
   excluded: boolean
+  // DNS requests to this peer went through Cilium's DNS proxy.
+  dns: boolean
+  // Recorded HTTP requests, exact (empty without HTTP visibility).
+  http: HTTPPath[]
+}
+
+export interface HTTPPath {
+  method: string
+  path: string
+  query: boolean
+  requests: number
 }
 
 export interface GenerateResult {
@@ -591,6 +602,13 @@ export function runGenerate(req: GenerateRequest): Promise<GenerateResult> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(req),
   }).then((res) => parseErrorOrJSON<GenerateResult>(res))
+}
+
+// The policy to record under so Hubble sees DNS names and HTTP paths
+// (generate --visibility-policy). Rendered only; nothing is applied.
+export function fetchVisibilityPolicy(namespace: string, selector: string, name: string, httpPorts: string): Promise<{ yaml: string; name: string }> {
+  const params = new URLSearchParams({ namespace, selector, name, httpPorts })
+  return fetch(`/api/generate/visibility?${params}`).then((res) => parseErrorOrJSON<{ yaml: string; name: string }>(res))
 }
 
 export function captureDownloadURL(id: string): string {

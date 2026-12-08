@@ -15,6 +15,27 @@ export type PolicyKind = 'CiliumNetworkPolicy' | 'CiliumClusterwideNetworkPolicy
 export interface PortRule {
   port: string
   protocol: Protocol
+  // This port's L7 rules (rules.http / rules.dns): at most one kind, as
+  // Cilium allows one L7 parser per port. Absent/empty = plain L4 port.
+  // Only method + path for HTTP: a rule with host or header matching never
+  // reaches the editor (templates.go's portRulesFitEditorModel), so
+  // regenerating can't drop one and open the port wider.
+  http?: HTTPRule[]
+  dns?: FQDNMatch[]
+}
+
+// Cilium's PortRuleHTTP minus host/headers. Empty method or path = any.
+// Both are regexes Envoy matches against the whole value.
+export interface HTTPRule {
+  method: string
+  path: string
+}
+
+// Cilium's FQDNSelector: toFQDNs peers and rules.dns entries share it.
+// One of matchName (exact) or matchPattern ("*" wildcards).
+export interface FQDNMatch {
+  matchName?: string
+  matchPattern?: string
 }
 
 export interface EndpointSelectorRule {
@@ -63,6 +84,9 @@ export interface EgressRule {
   // real cluster on apply, which is exactly the kind of guessed-semantics
   // bug this project's embedded-real-engine principle exists to prevent.
   toServices: K8sServiceRef[]
+  // toFQDNs: egress-only, allow-only (Cilium has no toFQDNs on egressDeny
+  // in the editor's model). Absent = none.
+  toFQDNs?: FQDNMatch[]
   toPorts: PortRule[]
   // See IngressRule.deny — spec.egressDeny when true.
   deny?: boolean
@@ -178,11 +202,13 @@ export function ruleProducesNoOutput(rule: IngressRule | EgressRule): boolean {
   const cidrs = 'fromCIDRs' in rule ? rule.fromCIDRs : rule.toCIDRs
   const entities = 'fromEntities' in rule ? rule.fromEntities : rule.toEntities
   const toServices = 'toServices' in rule ? rule.toServices : []
+  const toFQDNs = 'toEndpoints' in rule ? (rule.toFQDNs ?? []) : []
   return (
     endpoints.length === 0 &&
     cidrs.length === 0 &&
     entities.length === 0 &&
     toServices.length === 0 &&
+    toFQDNs.length === 0 &&
     rule.toPorts.length === 0
   )
 }
@@ -368,9 +394,27 @@ function linesForEgressRules(rules: EgressRule[]): string[] {
       }
       appendPortLines(lines, rule.toPorts, '      ')
     }
+    const fqdns = (rule.toFQDNs ?? []).filter(fqdnMatchSet)
+    if (fqdns.length > 0) {
+      emittedAny = true
+      lines.push('    - toFQDNs:')
+      for (const f of fqdns) lines.push(...fqdnMatchLines(f, '        '))
+      appendPortLines(lines, rule.toPorts, '      ')
+    }
     if (!emittedAny && rule.toPorts.length > 0) appendPortOnlyItem(lines, rule.toPorts)
   }
   return lines
+}
+
+function fqdnMatchSet(f: FQDNMatch): boolean {
+  return Boolean(f.matchName?.trim() || f.matchPattern?.trim())
+}
+
+// One list item of an FQDNSelector. JSON.stringify gives a valid YAML
+// double-quoted scalar, so names and patterns ("*") need no other escaping.
+function fqdnMatchLines(f: FQDNMatch, indent: string): string[] {
+  if (f.matchName?.trim()) return [`${indent}- matchName: ${JSON.stringify(f.matchName.trim())}`]
+  return [`${indent}- matchPattern: ${JSON.stringify((f.matchPattern ?? '').trim())}`]
 }
 
 function appendEndpointLines(lines: string[], endpoints: EndpointSelectorRule[]) {
@@ -385,21 +429,49 @@ function appendEndpointLines(lines: string[], endpoints: EndpointSelectorRule[])
 
 function appendPortOnlyItem(lines: string[], ports: PortRule[]) {
   lines.push('    - toPorts:')
-  lines.push('        - ports:')
-  for (const p of ports) {
-    lines.push(`            - port: "${p.port}"`)
-    if (p.protocol && p.protocol !== 'ANY') lines.push(`              protocol: ${p.protocol}`)
-  }
+  appendPortEntries(lines, ports, '        ')
 }
 
 function appendPortLines(lines: string[], ports: PortRule[], indent: string) {
   if (ports.length === 0) return
   lines.push(`${indent}toPorts:`)
-  lines.push(`${indent}  - ports:`)
-  for (const p of ports) {
-    lines.push(`${indent}      - port: "${p.port}"`)
-    if (p.protocol && p.protocol !== 'ANY') {
-      lines.push(`${indent}        protocol: ${p.protocol}`)
+  appendPortEntries(lines, ports, `${indent}  `)
+}
+
+function hasL7(p: PortRule): boolean {
+  return (p.http?.length ?? 0) > 0 || (p.dns ?? []).some(fqdnMatchSet)
+}
+
+// Plain ports share one toPorts entry, as before. A port with L7 rules gets
+// its own entry, since rules apply to every port of the entry they're in.
+function appendPortEntries(lines: string[], ports: PortRule[], indent: string) {
+  const plain = ports.filter((p) => !hasL7(p))
+  if (plain.length > 0) {
+    lines.push(`${indent}- ports:`)
+    for (const p of plain) appendPortItem(lines, p, `${indent}    `)
+  }
+  for (const p of ports.filter(hasL7)) {
+    lines.push(`${indent}- ports:`)
+    appendPortItem(lines, p, `${indent}    `)
+    lines.push(`${indent}  rules:`)
+    if ((p.http?.length ?? 0) > 0) {
+      lines.push(`${indent}    http:`)
+      for (const h of p.http ?? []) {
+        const fields: string[] = []
+        if (h.method.trim()) fields.push(`method: ${JSON.stringify(h.method.trim())}`)
+        if (h.path.trim()) fields.push(`path: ${JSON.stringify(h.path.trim())}`)
+        // {} is Cilium's "any request", still through the proxy.
+        if (fields.length === 0) lines.push(`${indent}      - {}`)
+        else lines.push(`${indent}      - ${fields[0]}`, ...fields.slice(1).map((f) => `${indent}        ${f}`))
+      }
+    } else {
+      lines.push(`${indent}    dns:`)
+      for (const d of (p.dns ?? []).filter(fqdnMatchSet)) lines.push(...fqdnMatchLines(d, `${indent}      `))
     }
   }
+}
+
+function appendPortItem(lines: string[], p: PortRule, indent: string) {
+  lines.push(`${indent}- port: "${p.port}"`)
+  if (p.protocol && p.protocol !== 'ANY') lines.push(`${indent}  protocol: ${p.protocol}`)
 }

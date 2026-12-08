@@ -1,19 +1,113 @@
 {
- "namespace": "orders",
- "candidateRuleCount": 1,
- "baselineRuleCount": 0,
- "flowsRequested": 50,
- "flowsSampled": 50,
- "counts": {
-  "unchanged": 50,
-  "newlyDropped": 0,
-  "newlyAllowed": 0,
-  "l7Changed": 0,
-  "notSimulated": 0,
-  "replySkipped": 0,
-  "total": 50
- },
- "rows": [],
- "context": "kind-guardbee-lab",
- "apiServer": "https://127.0.0.1:44305"
+    "namespace": "orders",
+    "candidateRuleCount": 1,
+    "baselineRuleCount": 1,
+    "flowsRequested": 1000,
+    "flowsSampled": 315,
+    "counts": {
+        "unchanged": 31,
+        "newlyDropped": 0,
+        "newlyAllowed": 0,
+        "l7Changed": 284,
+        "notSimulated": 0,
+        "replySkipped": 0,
+        "total": 315
+    },
+    "rows": [
+        {
+            "baselineAllowed": true,
+            "candidateAllowed": true,
+            "change": "L7_CHANGED",
+            "source": "k8s:app=orders-audit",
+            "destination": "orders/orders-776666f958-9p2sb",
+            "protocol": "TCP",
+            "port": 8080,
+            "count": 128,
+            "explanation": "(still allowed at L4; the L7 proxy's request rules for it change)",
+            "side": "ingress",
+            "sourceLabels": [
+                "k8s:app=orders-audit",
+                "k8s:batch.kubernetes.io/job-name=orders-audit-now",
+                "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=webapp",
+                "k8s:io.cilium.k8s.policy.cluster=default",
+                "k8s:io.cilium.k8s.policy.serviceaccount=default",
+                "k8s:io.kubernetes.pod.namespace=webapp",
+                "k8s:job-name=orders-audit-now"
+            ],
+            "destinationLabels": [
+                "gen:io.cilium.k8s.named-ports=http.TCP.8080",
+                "k8s:app=orders",
+                "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=orders",
+                "k8s:io.cilium.k8s.policy.cluster=default",
+                "k8s:io.cilium.k8s.policy.serviceaccount=default",
+                "k8s:io.kubernetes.pod.namespace=orders"
+            ],
+            "l7Baseline": "ingress: HTTP any request",
+            "l7Candidate": "ingress: HTTP GET /orders/export"
+        },
+        {
+            "baselineAllowed": true,
+            "candidateAllowed": true,
+            "change": "L7_CHANGED",
+            "source": "webapp/orders-audit-now-ntnfm",
+            "destination": "orders/orders-776666f958-9p2sb",
+            "protocol": "TCP",
+            "port": 8080,
+            "count": 56,
+            "explanation": "(still allowed at L4; the L7 proxy's request rules for it change)",
+            "side": "ingress",
+            "sourceLabels": [
+                "k8s:app=orders-audit",
+                "k8s:batch.kubernetes.io/job-name=orders-audit-now",
+                "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=webapp",
+                "k8s:io.cilium.k8s.policy.cluster=default",
+                "k8s:io.cilium.k8s.policy.serviceaccount=default",
+                "k8s:io.kubernetes.pod.namespace=webapp",
+                "k8s:job-name=orders-audit-now"
+            ],
+            "destinationLabels": [
+                "gen:io.cilium.k8s.named-ports=http.TCP.8080",
+                "k8s:app=orders",
+                "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=orders",
+                "k8s:io.cilium.k8s.policy.cluster=default",
+                "k8s:io.cilium.k8s.policy.serviceaccount=default",
+                "k8s:io.kubernetes.pod.namespace=orders"
+            ],
+            "l7Baseline": "ingress: HTTP any request",
+            "l7Candidate": "ingress: HTTP GET /orders/export"
+        },
+        {
+            "baselineAllowed": true,
+            "candidateAllowed": true,
+            "change": "L7_CHANGED",
+            "source": "webapp/orders-audit-now-rqvc6",
+            "destination": "orders/orders-776666f958-9p2sb",
+            "protocol": "TCP",
+            "port": 8080,
+            "count": 100,
+            "explanation": "(still allowed at L4; the L7 proxy's request rules for it change)",
+            "side": "ingress",
+            "sourceLabels": [
+                "k8s:app=orders-audit",
+                "k8s:batch.kubernetes.io/job-name=orders-audit-now",
+                "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=webapp",
+                "k8s:io.cilium.k8s.policy.cluster=default",
+                "k8s:io.cilium.k8s.policy.serviceaccount=default",
+                "k8s:io.kubernetes.pod.namespace=webapp",
+                "k8s:job-name=orders-audit-now"
+            ],
+            "destinationLabels": [
+                "gen:io.cilium.k8s.named-ports=http.TCP.8080",
+                "k8s:app=orders",
+                "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=orders",
+                "k8s:io.cilium.k8s.policy.cluster=default",
+                "k8s:io.cilium.k8s.policy.serviceaccount=default",
+                "k8s:io.kubernetes.pod.namespace=orders"
+            ],
+            "l7Baseline": "ingress: HTTP any request",
+            "l7Candidate": "ingress: HTTP GET /orders/export"
+        }
+    ],
+    "context": "kind-guardbee-lab",
+    "apiServer": "https://127.0.0.1:44305"
 }

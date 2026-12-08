@@ -3,6 +3,7 @@
 // driven in Chromium. Cluster-backed endpoints are mocked per test
 // (e2e/fixtures/test.ts). Run with `mise run e2e`.
 
+import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 
 const PORT = 47995
@@ -32,5 +33,9 @@ export default defineConfig({
     // SIGTERM, not Playwright's default SIGKILL, so the server removes the
     // Generate tab's captures from the temp directory on the way out.
     gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
+    // A directory with no guardbee/config.toml, so a developer's own config
+    // file (another hubble-namespace, debug logging) never reaches the
+    // suite. Merged over process.env; older builds without config ignore it.
+    env: { XDG_CONFIG_HOME: fileURLToPath(new URL('./e2e/fixtures/no-config', import.meta.url)) },
   },
 })

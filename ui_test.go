@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -211,10 +212,11 @@ func TestHandlePolicyParseFlagsLossyScopedDeny(t *testing.T) {
 	}
 }
 
-// L7 rules, toFQDNs and the other port extras have no place in the editor
-// model (templatePortRule is port + protocol). Regenerating from it would
-// drop an HTTP/DNS rule and silently open the port to every request, so
-// they must read as lossy and the editor keeps the user's text.
+// HTTP rules by method and path, DNS rules and toFQDNs fit the editor
+// model (templatePortRule.HTTP/DNS, templateEgressRule.ToFQDNs). What it
+// can't carry (SNI, HTTP host/header matching) would be dropped on
+// regeneration and silently open the port to every request, so it must
+// read as lossy and the editor keeps the user's text.
 func TestHandlePolicyParseFlagsLossyL7(t *testing.T) {
 	srv := &uiServer{logger: slog.Default()}
 	parse := func(y string) policyParseResponse {
@@ -230,17 +232,34 @@ func TestHandlePolicyParseFlagsLossyL7(t *testing.T) {
 	const head = "apiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata:\n  name: p\n  namespace: default\nspec:\n  endpointSelector:\n    matchLabels:\n      run: x\n"
 	const port = "      toPorts:\n        - ports:\n            - port: \"80\"\n              protocol: TCP\n"
 	for name, body := range map[string]string{
-		"ingress http": "  ingress:\n    - fromEntities: [cluster]\n" + port + "          rules:\n            http:\n              - method: GET\n",
-		"egress dns":   "  egress:\n    - toEntities: [cluster]\n      toPorts:\n        - ports:\n            - port: \"53\"\n              protocol: UDP\n          rules:\n            dns:\n              - matchPattern: \"*\"\n",
-		"toFQDNs":      "  egress:\n    - toFQDNs:\n        - matchName: api.github.com\n",
 		"serverNames":  "  egress:\n    - toEntities: [world]\n      toPorts:\n        - ports:\n            - port: \"443\"\n              protocol: TCP\n          serverNames: [api.github.com]\n",
+		"http headers": "  ingress:\n    - fromEntities: [cluster]\n" + port + "          rules:\n            http:\n              - method: GET\n                headers: [\"X-Token: a\"]\n",
+		"http host":    "  ingress:\n    - fromEntities: [cluster]\n" + port + "          rules:\n            http:\n              - host: example.com\n",
 	} {
 		if got := parse(head + body); !got.Valid || !got.Lossy {
 			t.Errorf("%s: want valid+lossy, got %+v", name, got)
 		}
 	}
-	if plain := parse(head + "  ingress:\n    - fromEntities: [cluster]\n" + port); !plain.Valid || plain.Lossy {
-		t.Errorf("bare ports must still fit the editor: %+v", plain)
+	for name, body := range map[string]string{
+		"bare ports":   "  ingress:\n    - fromEntities: [cluster]\n" + port,
+		"ingress http": "  ingress:\n    - fromEntities: [cluster]\n" + port + "          rules:\n            http:\n              - method: GET\n                path: /orders\n",
+		"egress dns":   "  egress:\n    - toEntities: [cluster]\n      toPorts:\n        - ports:\n            - port: \"53\"\n              protocol: UDP\n          rules:\n            dns:\n              - matchPattern: \"*\"\n",
+		"toFQDNs":      "  egress:\n    - toFQDNs:\n        - matchName: api.github.com\n",
+	} {
+		if got := parse(head + body); !got.Valid || got.Lossy {
+			t.Errorf("%s: must fit the editor, got %+v", name, got)
+		}
+	}
+	got := parse(head + "  egress:\n    - toFQDNs:\n        - matchName: example.com\n        - matchPattern: \"*.example.org\"\n" + port +
+		"          rules:\n            http:\n              - method: GET\n                path: /a\n")
+	if got.Policy == nil || len(got.Policy.EgressRules) != 1 {
+		t.Fatalf("want one egress rule, got %+v", got.Policy)
+	}
+	r := got.Policy.EgressRules[0]
+	wantFQDN := []templateFQDNMatch{{MatchName: "example.com"}, {MatchPattern: "*.example.org"}}
+	wantPort := []templatePortRule{{Port: "80", Protocol: "TCP", HTTP: []templateHTTPRule{{Method: "GET", Path: "/a"}}}}
+	if !reflect.DeepEqual(r.ToFQDNs, wantFQDN) || !reflect.DeepEqual(r.ToPorts, wantPort) {
+		t.Errorf("converted rule = %+v / %+v, want %+v / %+v", r.ToFQDNs, r.ToPorts, wantFQDN, wantPort)
 	}
 }
 

@@ -62,7 +62,7 @@ Keys are the flag names without the dashes. Each key sets exactly one flag.
 Not keys, on purpose:
 
 - **`enable-probes`**: [refused](#enable-probes-is-not-allowed).
-- **`namespace`**, `all-namespaces`, `--last`, filters, `record` and `generate`'s own flags (`--selector`, `--duration`, `--output`, ...) and the other per-run flags: they choose what one run looks at. A default namespace in a file would silently change what leaving out `-n` means (cluster-wide).
+- **`namespace`**, `all-namespaces`, `--last`, filters, `record` and `generate`'s own flags (`--selector`, `--duration`, `--output`, `--visibility-policy`, `--http-port`, ...) and the other per-run flags: they choose what one run looks at. A default namespace in a file would silently change what leaving out `-n` means (cluster-wide).
 
 ### Paths are used as written
 

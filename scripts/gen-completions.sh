@@ -56,7 +56,7 @@ _${fn}_complete() {
             if [[ "\$prev" == "--flows-file" || "\$prev" == "--record-to" ]]; then
                 COMPREPLY=(\$(compgen -f -- "\$cur"))
             else
-                COMPREPLY=(\$(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --flows-file --duration --record-to --direction --peer-label-keys --name --allow-incomplete --format" -- "\$cur"))
+                COMPREPLY=(\$(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --flows-file --duration --record-to --direction --peer-label-keys --name --allow-incomplete --format --visibility-policy --http-port" -- "\$cur"))
             fi
             ;;
         ui)
@@ -122,6 +122,8 @@ complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l http
 complete -c ${name} -n "__fish_seen_subcommand_from flows blame verdict" -l http-status -x -d "only HTTP responses with this status code or class (e.g. 5+)"
 complete -c ${name} -n "__fish_seen_subcommand_from verdict generate" -l flows-file -r -F -d "capture file to judge/generate from"
 complete -c ${name} -n "__fish_seen_subcommand_from record generate" -l selector -x -d "label selector of the workload (e.g. app=checkout)"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l visibility-policy -d "print the allow-all policy that makes Hubble record DNS names and HTTP paths"
+complete -c ${name} -n "__fish_seen_subcommand_from generate" -l http-port -x -d "with --visibility-policy, also send HTTP on this port through the proxy"
 complete -c ${name} -n "__fish_seen_subcommand_from record generate" -l duration -x -d "record for this long (e.g. 2h)"
 complete -c ${name} -n "__fish_seen_subcommand_from record" -l output -s o -r -F -d "capture file to write (.gz compresses)"
 complete -c ${name} -n "__fish_seen_subcommand_from record" -l until -x -d "stop at this RFC3339 time"
@@ -181,7 +183,7 @@ _${fn}() {
       _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '--selector[label selector of the workload]:selector:' '(-o --output)'{-o,--output}'[capture file to write]:file:_files' '--duration[stop after this long]:duration:' '--until[stop at this RFC3339 time]:time:' '--since[also take the buffered backlog from this far back]:since:'
       ;;
     generate)
-      _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '--selector[label selector of the workload]:selector:' '*--flows-file[capture file to generate from]:file:_files' '--duration[record live for this long]:duration:' '--record-to[capture file to write with --duration]:file:_files' '--direction[which side to generate]:direction:(ingress egress both)' '--peer-label-keys[label keys to select in-cluster peers by]:keys:' '--name[metadata.name of the generated policy]:name:' '--allow-incomplete[generate even from a capture that may miss traffic]' '--format[output format]:format:(yaml json)'
+      _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '(-n --namespace)'{-n,--namespace}'[namespace]:namespace:' '--selector[label selector of the workload]:selector:' '*--flows-file[capture file to generate from]:file:_files' '--duration[record live for this long]:duration:' '--record-to[capture file to write with --duration]:file:_files' '--direction[which side to generate]:direction:(ingress egress both)' '--peer-label-keys[label keys to select in-cluster peers by]:keys:' '--name[metadata.name of the generated policy]:name:' '--allow-incomplete[generate even from a capture that may miss traffic]' '--format[output format]:format:(yaml json)' '--visibility-policy[print the allow-all policy that makes Hubble record DNS names and HTTP paths]' '*--http-port[with --visibility-policy, also send HTTP on this port through the proxy]:port:'
       ;;
     ui)
       _arguments '(-D --debug)'{-D,--debug}'[enable debug logging to stderr]' '--kubeconfig[path to kubeconfig]:file:_files' '--config[config file holding flag defaults]:file:_files' '--hubble-namespace[namespace Cilium is installed in]:namespace:' '--hubble-addr[dial hubble-relay at this host:port]:address:' '--addr[address to listen on]:address:' '--enable-probes[explicitly enable workload connectivity tests]' '--probe-image[offer only this connectivity test image (tag or digest)]:image:' '--probe-images-file[catalog of probe images the UI may pick from]:file:_files' '--templates-dir[directory of Policy Editor presets]:directory:_files -/'

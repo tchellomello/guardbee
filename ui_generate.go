@@ -317,3 +317,23 @@ func (s *uiServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
 }
+
+// handleVisibilityPolicy backs GET /api/generate/visibility: the policy
+// "generate --visibility-policy" prints, for ?namespace, ?selector, ?name
+// and ?httpPorts (comma-separated). Pure rendering: nothing is applied.
+func (s *uiServer) handleVisibilityPolicy(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	subject, err := parseSubjectSelector(q.Get("namespace"), q.Get("selector"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ports, err := parseHTTPPorts([]string{q.Get("httpPorts")})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	opts := generateOptions{subject: subject, name: q.Get("name")}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"yaml": visibilityPolicy(opts, ports), "name": policyName(opts)})
+}

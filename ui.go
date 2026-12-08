@@ -162,6 +162,7 @@ Flags:
 	mux.HandleFunc("POST /api/generate/capture", srv.handleCaptureUpload)
 	mux.HandleFunc("GET /api/generate/capture/{id}", srv.handleCaptureDownload)
 	mux.HandleFunc("GET /api/generate/record", srv.handleRecordStream)
+	mux.HandleFunc("GET /api/generate/visibility", srv.handleVisibilityPolicy)
 	var root http.Handler = http.FileServerFS(static)
 	if probes != nil {
 		root = probeLocalhostRedirect(addr, root)

@@ -28,6 +28,7 @@ func generateTestServer(t *testing.T) (*uiServer, *http.ServeMux) {
 	mux.HandleFunc("POST /api/generate", srv.handleGenerate)
 	mux.HandleFunc("POST /api/generate/capture", srv.handleCaptureUpload)
 	mux.HandleFunc("GET /api/generate/capture/{id}", srv.handleCaptureDownload)
+	mux.HandleFunc("GET /api/generate/visibility", srv.handleVisibilityPolicy)
 	mux.HandleFunc("GET /api/generate/record", srv.handleRecordStream)
 	return srv, mux
 }
@@ -214,5 +215,22 @@ func TestRemoveCapturesDeletesTheStore(t *testing.T) {
 	srv.removeCaptures()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("capture dir %s still there: %v", dir, err)
+	}
+}
+
+func TestVisibilityPolicyHandler(t *testing.T) {
+	_, mux := generateTestServer(t)
+	w := serve(mux, "GET", "/api/generate/visibility?namespace=orders&selector=app%3Dorders&httpPorts=8080", nil)
+	var got struct{ YAML, Name string }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if got.Name != "app-orders-generated" || !strings.Contains(got.YAML, `name: "app-orders-generated"`) || !strings.Contains(got.YAML, `port: "8080"`) {
+		t.Fatalf("got %+v", got)
+	}
+	for _, bad := range []string{"?namespace=orders&selector=", "?namespace=orders&selector=app%3Dorders&httpPorts=http"} {
+		if w := serve(mux, "GET", "/api/generate/visibility"+bad, nil); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
 	}
 }
