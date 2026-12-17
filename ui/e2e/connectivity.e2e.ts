@@ -472,6 +472,17 @@ test.describe('Connectivity tests', () => {
     await expect(run(page)).toBeEnabled()
   })
 
+  test('a Pod that used all its GuardBee entries is explained, not offered', async ({ page }) => {
+    const form = await enabled(page)
+    const reason = 'Pod already has 8 GuardBee test entries (they remain until the Pod is replaced)'
+    await page.route('**/api/probes/pods?*', (route) => route.fulfill({ json: { pods: [], excluded: { [reason]: 1 } } }))
+    await form.getByRole('button', { name: 'Refresh running Pods' }).click()
+    await expect(form.getByLabel('Source Pod')).toContainText('No eligible Pods found')
+    await expect(form).toContainText('Pods that used all 8 GuardBee test entries are excluded')
+    await expect(form).toContainText(`${reason} (1)`)
+    await expect(run(page)).toBeDisabled()
+  })
+
   for (const status of [400, 403, 405, 409, 413, 415, 429, 500, 504]) {
     test(`HTTP ${status} distinguishes definite rejection from uncertain mutation`, async ({ page }) => {
       await page.route('**/api/probes/connection/stream', (route) => route.fulfill({ status, body: 'Request rejected or unavailable' }))

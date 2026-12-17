@@ -354,6 +354,9 @@ func (s *uiServer) handleProbePods(w http.ResponseWriter, r *http.Request) {
 			reason = "A previous GuardBee test is pending or running"
 		}
 		if reason == "" {
+			reason = probeEntriesExhausted(p)
+		}
+		if reason == "" {
 			pods = append(pods, pod{p.Name, string(p.UID)})
 		} else {
 			excluded[reason]++
@@ -648,9 +651,13 @@ func (s *uiServer) handleProbe(w http.ResponseWriter, r *http.Request, stream bo
 		resp.note(noteUDPMarker, "UDP sends one fixed 27-byte guardbee-connectivity-probe marker to the selected target, with no reply wait or retry. Even a successful send does not prove delivery or policy allowance; the target may treat the unexpected payload as invalid application traffic.")
 	}
 	if _, err := netip.ParseAddr(req.Host); err != nil {
-		svc, note := s.resolveProbeService(ctx, req)
+		svc, note, refuse := s.resolveProbeService(ctx, req)
 		req.service = svc
 		switch {
+		case refuse != "":
+			s.logger.Debug("probe rejected: Service target can't produce evidence", "host", req.Host, "reason", refuse)
+			out.fail(refuse, http.StatusUnprocessableEntity)
+			return
 		case svc != nil:
 			resp.note(noteServiceMatch, fmt.Sprintf("Hostname matched Service %s/%s: flows to its ClusterIPs or its %d current backend addresses on the mapped target port count as evidence. DNS resolves inside the Pod, not on the GuardBee server.", svc.namespace, svc.name, len(svc.addrs)))
 		case note != "":
@@ -695,18 +702,8 @@ func (s *uiServer) handleProbe(w http.ResponseWriter, r *http.Request, stream bo
 		out.fail("Previous GuardBee container "+name+" is pending or running; inspect that attempt before starting another", http.StatusConflict)
 		return
 	}
-	if len(p.Spec.EphemeralContainers) >= 32 {
-		out.fail("Pod already has 32 ephemeral entries; select another Pod", 409)
-		return
-	}
-	priorProbes := 0
-	for _, ec := range p.Spec.EphemeralContainers {
-		if strings.HasPrefix(ec.Name, "guardbee-tcp-") || strings.HasPrefix(ec.Name, "guardbee-connection-") {
-			priorProbes++
-		}
-	}
-	if priorProbes >= 8 {
-		out.fail("Pod already has 8 GuardBee probe entries; select another Pod", 409)
+	if reason := probeEntriesExhausted(p); reason != "" {
+		out.fail(reason+"; select another Pod", 409)
 		return
 	}
 	name, err := probeContainerName()
@@ -846,19 +843,27 @@ func (s *uiServer) handleProbe(w http.ResponseWriter, r *http.Request, stream bo
 // names (no DNS visibility) nor a destination Service (socket-level load
 // balancing translates ClusterIP to a backend before any datapath event).
 // Returns nil and no note when the host simply isn't a Service; a note when
-// it looks like one that GuardBee couldn't read.
-func (s *uiServer) resolveProbeService(ctx context.Context, req connectionProbeRequest) (*probeService, string) {
+// it looks like one that GuardBee couldn't read; refuse when it is a Service
+// no flow could ever be correlated to, so the test is rejected before
+// anything is injected.
+func (s *uiServer) resolveProbeService(ctx context.Context, req connectionProbeRequest) (svcOut *probeService, note string, refuse string) {
 	name, namespace, ok := probeServiceRef(req.Host, req.Namespace)
 	if !ok {
-		return nil, ""
+		return nil, "", ""
 	}
 	svc, err := s.core.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		s.logger.Debug("probe hostname is not a readable Service", "service", namespace+"/"+name, "error", err)
 		if apierrors.IsForbidden(err) {
-			return nil, "Could not read Service " + namespace + "/" + name + " (forbidden): flows to its backends cannot be correlated, so the result will likely be inconclusive. Grant get on services and list on endpointslices, or target an IP literal."
+			return nil, "Could not read Service " + namespace + "/" + name + " (forbidden): flows to its backends cannot be correlated, so the result will likely be inconclusive. Grant get on services and list on endpointslices, or target an IP literal.", ""
 		}
-		return nil, ""
+		return nil, "", ""
+	}
+	// An ExternalName Service is a DNS CNAME: nc would reach the external
+	// host while no ClusterIP or backend could ever tie its flows to the
+	// name, the same reason any other external hostname is refused.
+	if svc.Spec.Type == corev1.ServiceTypeExternalName {
+		return nil, "", "Service " + namespace + "/" + name + " is an ExternalName for " + svc.Spec.ExternalName + ", an external hostname: " + probeExternalHostError
 	}
 	out := &probeService{name: name, namespace: namespace, addrs: map[netip.Addr]bool{}, ports: map[uint32]bool{uint32(req.Port): true}}
 	for _, ip := range svc.Spec.ClusterIPs {
@@ -875,10 +880,15 @@ func (s *uiServer) resolveProbeService(ctx context.Context, req connectionProbeR
 			}
 		}
 	}
+	// A headless Service may declare no ports at all: its name resolves to
+	// the backends themselves, so any port can still reach them.
+	if !found && len(svc.Spec.Ports) > 0 {
+		return nil, "", fmt.Sprintf("Service %s/%s has no %s port %d (it exposes %s). Nothing was injected.", namespace, name, req.Protocol, req.Port, probeServicePorts(svc))
+	}
 	epSlices, err := s.core.DiscoveryV1().EndpointSlices(namespace).List(ctx, metav1.ListOptions{LabelSelector: discoveryv1.LabelServiceName + "=" + name})
 	if err != nil {
 		s.logger.Debug("probe Service endpoints unreadable", "service", namespace+"/"+name, "error", err)
-		return out, ""
+		return out, "", ""
 	}
 	for _, slice := range epSlices.Items {
 		for _, p := range slice.Ports {
@@ -897,7 +907,17 @@ func (s *uiServer) resolveProbeService(ctx context.Context, req connectionProbeR
 		}
 	}
 	s.logger.Debug("probe hostname resolved to Service", "service", namespace+"/"+name, "addresses", len(out.addrs), "ports", sortedKeys(out.ports))
-	return out, ""
+	return out, "", ""
+}
+
+// probeServicePorts lists a Service's ports for a refusal message,
+// "80/TCP, 5353/UDP".
+func probeServicePorts(svc *corev1.Service) string {
+	ports := make([]string, 0, len(svc.Spec.Ports))
+	for _, p := range svc.Spec.Ports {
+		ports = append(ports, fmt.Sprintf("%d/%s", p.Port, p.Protocol))
+	}
+	return strings.Join(ports, ", ")
 }
 
 // probeServiceRef maps the in-cluster DNS forms of a Service name to
@@ -939,9 +959,32 @@ func pendingProbeContainer(p *corev1.Pod) string {
 		terminated[status.Name] = status.State.Terminated != nil
 	}
 	for _, container := range p.Spec.EphemeralContainers {
-		if (strings.HasPrefix(container.Name, "guardbee-tcp-") || strings.HasPrefix(container.Name, "guardbee-connection-")) && !terminated[container.Name] {
+		if isProbeContainer(container.Name) && !terminated[container.Name] {
 			return container.Name
 		}
+	}
+	return ""
+}
+
+func isProbeContainer(name string) bool {
+	return strings.HasPrefix(name, "guardbee-tcp-") || strings.HasPrefix(name, "guardbee-connection-")
+}
+
+// Ephemeral entries are never removed until the Pod is replaced, so a Pod at
+// either limit can't be tested again. The picker uses the same check as the
+// probe itself, so it never offers a Pod the probe would refuse.
+func probeEntriesExhausted(p *corev1.Pod) string {
+	if len(p.Spec.EphemeralContainers) >= 32 {
+		return "Pod already has 32 ephemeral entries (they remain until the Pod is replaced)"
+	}
+	prior := 0
+	for _, ec := range p.Spec.EphemeralContainers {
+		if isProbeContainer(ec.Name) {
+			prior++
+		}
+	}
+	if prior >= 8 {
+		return "Pod already has 8 GuardBee test entries (they remain until the Pod is replaced)"
 	}
 	return ""
 }

@@ -239,7 +239,7 @@ export function ConnectivityTestsPanel({ active, candidateYAML, namespace: verdi
               <button type="button" className="cursor-pointer text-signal disabled:opacity-40" disabled={!validProbeNamespace(namespace) || inventory.loading} onClick={() => setPodRefresh((value) => value + 1)}>Refresh running Pods</button>
             </div>
             {currentInventory && inventory.error && <p role="alert" className="break-words text-sm text-drop">Could not list running Pods: {inventory.error}</p>}
-            {capability.enabled && currentInventory && !inventory.loading && !inventory.error && !pods.length && <p role="status" className="text-xs text-ink-dim">No eligible Pods here. System, host-network, process-sharing, unready Pods, and Pods with a pending GuardBee container are excluded.</p>}
+            {capability.enabled && currentInventory && !inventory.loading && !inventory.error && !pods.length && <p role="status" className="text-xs text-ink-dim">No eligible Pods here. System, host-network, process-sharing, unready Pods, Pods with a pending GuardBee container, and Pods that used all 8 GuardBee test entries are excluded.</p>}
             {excluded.length > 0 && <details open={!pods.length} className="text-xs text-ink-dim"><summary className="cursor-pointer">{excluded.reduce((total, [, count]) => total + count, 0)} Pods excluded</summary><ul className="mt-2 space-y-1">{excluded.map(([reason, count]) => <li key={reason}>{reason} ({count})</li>)}</ul></details>}
           </fieldset>
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
