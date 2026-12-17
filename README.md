@@ -69,8 +69,10 @@ The candidate was never applied. GuardBee reads it as a file.
 - **It tells you what it can't judge.** Anything it can't simulate faithfully
   is named, never guessed. For example, live policies using
   `fromNodes`/`toNodes` are skipped with a warning (Hubble flows carry no node
-  labels), and a Kubernetes `NetworkPolicy` in a candidate file is listed
-  under "Not judged" (only CNP and CCNP are judged). [Known limits →](https://tchellomello.github.io/guardbee/guide/how-it-works.html)
+  labels), a Kubernetes `NetworkPolicy` in a candidate file is listed
+  under "Not judged" (only CNP and CCNP are judged), and a new `toCIDR`
+  prefix for an IP Hubble reports only as `reserved:world` is counted as not
+  simulated. [Known limits →](https://tchellomello.github.io/guardbee/guide/how-it-works.html)
 
 ## Get started
 
