@@ -435,6 +435,20 @@ func TestProbePodListing(t *testing.T) {
 	if w.Code != 400 {
 		t.Fatal(w.Code)
 	}
+	// Real-cluster regression (#73): a Pod whose 8 GuardBee entries are used
+	// was offered, and every test on it then failed with 409.
+	full := testProbePod()
+	full.Name, full.UID = "full", "uid-full"
+	for i := 0; i < 8; i++ {
+		full.Spec.EphemeralContainers = append(full.Spec.EphemeralContainers, corev1.EphemeralContainer{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: fmt.Sprint("guardbee-connection-", i)}})
+		full.Status.EphemeralContainerStatuses = append(full.Status.EphemeralContainerStatuses, corev1.ContainerStatus{Name: fmt.Sprint("guardbee-connection-", i), State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}})
+	}
+	_, _ = core.CoreV1().Pods("app").Create(context.Background(), full, metav1.CreateOptions{})
+	w = httptest.NewRecorder()
+	s.handleProbePods(w, httptest.NewRequest("GET", "/api/probes/pods?namespace=app", nil))
+	if strings.Contains(w.Body.String(), `"name":"full"`) || !strings.Contains(w.Body.String(), "8 GuardBee test entries") {
+		t.Fatal("exhausted Pod offered", w.Body.String())
+	}
 	core.PrependReactor("create", "selfsubjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, &authv1.SelfSubjectAccessReview{}, nil
 	})

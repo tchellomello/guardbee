@@ -170,7 +170,7 @@ The writable server binds **only a numeric loopback address**. Open it using tha
 ### The injected container
 
 - No mounts, environment or token. It runs nonroot, drops ALL capabilities, disables privilege escalation, and uses a read-only filesystem and seccomp.
-- **Excluded Pods:** host-network/PID/IPC, shared process namespace, mirror/static, terminating, unready, and Windows Pods.
+- **Excluded Pods:** host-network/PID/IPC, shared process namespace, mirror/static, terminating, unready, and Windows Pods, plus Pods that have used their 8 GuardBee entries or have 32 ephemeral entries in total. The Pod picker lists each excluded Pod's reason.
 - **Excluded namespaces:** `kube-*`, `cilium-system`, and `hubble-system`. Other namespaces are constrained by the operator's namespace-scoped RBAC and admission policy, not a new CLI namespace allowlist.
 
 > Admission must enforce any further workload/image restrictions; GuardBee cannot verify every cluster-specific safety rule. Probe containers have no resource guarantees, so use them carefully on sensitive workloads.
@@ -349,6 +349,7 @@ Loopback, link-local, multicast, unspecified, and limited-broadcast targets are 
 |---|---|
 | An in-cluster Service name: `<svc>`, `<svc>.<ns>`, `<svc>.<ns>.svc[.cluster.local]` | Runs; correlated through that Service's ClusterIPs and current EndpointSlice addresses |
 | A Service-shaped name GuardBee may not read (`get` services forbidden) | Still runs, with a warning |
+| An `ExternalName` Service, or a Service that doesn't expose the requested port and protocol | **Refused with `422` before anything is injected.** An `ExternalName` is a DNS alias for an external host, and a port the Service doesn't expose can't produce evidence. A headless Service that declares no ports still runs |
 | Any other hostname: an external site such as `www.google.com`, a name the Service lookup doesn't find, or `<svc>.<ns>.svc.<anything-but-cluster.local>` | **Refused with `422` before anything is injected.** Target the IP instead (resolve it inside the Pod, for example with `nslookup`) |
 | A legacy numeric form, every label a number in some `inet_aton` base (`127.1`, `2130706433`, `0177.0.0.1`, `0x7f.1`, `0x7f000001`) | Refused |
 

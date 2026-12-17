@@ -6,6 +6,7 @@ import (
 	"errors"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -73,9 +74,9 @@ func TestProbeServiceHostCorrelatesBackendsAndTargetPort(t *testing.T) {
 	}
 	req := testProbeReq()
 	req.Host = "db.database.svc.cluster.local"
-	svc, note := s.resolveProbeService(context.Background(), req)
-	if svc == nil || note != "" || !svc.ports[443] || !svc.ports[5432] || len(svc.addrs) != 2 {
-		t.Fatalf("service not resolved: %+v %q", svc, note)
+	svc, note, refuse := s.resolveProbeService(context.Background(), req)
+	if svc == nil || note != "" || refuse != "" || !svc.ports[443] || !svc.ports[5432] || len(svc.addrs) != 2 {
+		t.Fatalf("service not resolved: %+v %q %q", svc, note, refuse)
 	}
 	req.service = svc
 
@@ -109,19 +110,64 @@ func TestProbeServiceResolutionFailures(t *testing.T) {
 	s, core := testProbeServer(t)
 	req := testProbeReq()
 	req.Host = "api.example.com"
-	if svc, note := s.resolveProbeService(context.Background(), req); svc != nil || note != "" {
-		t.Fatal("external host resolved", svc, note)
+	if svc, note, refuse := s.resolveProbeService(context.Background(), req); svc != nil || note != "" || refuse != "" {
+		t.Fatal("external host resolved", svc, note, refuse)
 	}
 	req.Host = "missing.database"
-	if svc, note := s.resolveProbeService(context.Background(), req); svc != nil || note != "" {
-		t.Fatal("absent Service produced a result", svc, note)
+	if svc, note, refuse := s.resolveProbeService(context.Background(), req); svc != nil || note != "" || refuse != "" {
+		t.Fatal("absent Service produced a result", svc, note, refuse)
 	}
 	core.PrependReactor("get", "services", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "db", errors.New("rbac"))
 	})
 	req.Host = "db.database"
-	if svc, note := s.resolveProbeService(context.Background(), req); svc != nil || !strings.Contains(note, "forbidden") {
-		t.Fatal("forbidden Service read not surfaced", svc, note)
+	if svc, note, refuse := s.resolveProbeService(context.Background(), req); svc != nil || refuse != "" || !strings.Contains(note, "forbidden") {
+		t.Fatal("forbidden Service read not surfaced", svc, note, refuse)
+	}
+}
+
+// Real-cluster regressions (#71, #72): a Service hostname no flow can be tied
+// to was accepted, so a container was injected only to end inconclusive. An
+// ExternalName made nc reach the external host behind a cluster name.
+func TestProbeServiceTargetsWithoutEvidenceRefused(t *testing.T) {
+	s, core := testProbeServer(t)
+	for _, svc := range []*corev1.Service{
+		{ObjectMeta: metav1.ObjectMeta{Name: "ext", Namespace: "app"}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "example.com"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "app"}, Spec: corev1.ServiceSpec{ClusterIPs: []string{"10.96.0.1"}, Ports: []corev1.ServicePort{{Name: "https", Port: 443, Protocol: corev1.ProtocolTCP}}}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "headless", Namespace: "app"}, Spec: corev1.ServiceSpec{ClusterIP: corev1.ClusterIPNone}},
+	} {
+		if _, err := core.CoreV1().Services("app").Create(context.Background(), svc, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for host, c := range map[string]struct {
+		port     int
+		protocol string
+		refuse   string
+	}{
+		"ext":      {80, "TCP", "ExternalName for example.com"},
+		"api":      {80, "TCP", "has no TCP port 80 (it exposes 443/TCP)"},
+		"api.app":  {443, "UDP", "has no UDP port 443"},
+		"headless": {9999, "TCP", ""}, // no ports declared: any port reaches the backends
+	} {
+		req := testProbeReq()
+		req.Host, req.Port, req.Protocol = host, c.port, c.protocol
+		_, _, refuse := s.resolveProbeService(context.Background(), req)
+		if c.refuse == "" && refuse != "" || !strings.Contains(refuse, c.refuse) {
+			t.Errorf("%s:%d/%s: refuse %q, want containing %q", host, c.port, c.protocol, refuse, c.refuse)
+		}
+	}
+	req := testProbeReq()
+	req.Host = "ext"
+	before := len(core.Actions())
+	w := connectionPOST(s, req)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Nothing was injected") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, a := range core.Actions()[before:] {
+		if a.GetSubresource() == "ephemeralcontainers" {
+			t.Fatal("ExternalName target injected a container")
+		}
 	}
 }
 
