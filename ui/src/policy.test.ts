@@ -307,3 +307,64 @@ describe('generateCiliumNetworkPolicyYAML ingressUnmanaged', () => {
     expect(yaml).toContain('  ingress:\n    - fromEntities:\n        - cluster')
   })
 })
+
+describe('generateCiliumNetworkPolicyYAML L7 rules and toFQDNs', () => {
+  it('gives a port with HTTP rules its own toPorts entry, quoting regex paths', () => {
+    const model: PolicyModel = {
+      ...BLANK_POLICY,
+      ingressRules: [
+        emptyIngressRule({
+          fromEntities: ['cluster'],
+          toPorts: [
+            { port: '9090', protocol: 'TCP' },
+            { port: '8080', protocol: 'TCP', http: [{ method: 'GET', path: '/orders(\\?.*)?' }, { method: '', path: '' }] },
+          ],
+        }),
+      ],
+    }
+    expect(generateCiliumNetworkPolicyYAML(model)).toContain(
+      [
+        '      toPorts:',
+        '        - ports:',
+        '            - port: "9090"',
+        '              protocol: TCP',
+        '        - ports:',
+        '            - port: "8080"',
+        '              protocol: TCP',
+        '          rules:',
+        '            http:',
+        '              - method: "GET"',
+        '                path: "/orders(\\\\?.*)?"',
+        '              - {}',
+      ].join('\n'),
+    )
+  })
+
+  it('writes DNS rules and toFQDNs peers', () => {
+    const model: PolicyModel = {
+      ...BLANK_POLICY,
+      egressRules: [
+        emptyEgressRule({
+          toEntities: ['cluster'],
+          toPorts: [{ port: '53', protocol: 'ANY', dns: [{ matchPattern: '*' }] }],
+        }),
+        emptyEgressRule({
+          id: 'egress-2',
+          toFQDNs: [{ matchName: 'example.com' }, { matchPattern: '*.example.org' }, { matchName: ' ' }],
+          toPorts: [{ port: '443', protocol: 'TCP' }],
+        }),
+      ],
+    }
+    const yaml = generateCiliumNetworkPolicyYAML(model)
+    expect(yaml).toContain(
+      ['        - ports:', '            - port: "53"', '          rules:', '            dns:', '              - matchPattern: "*"'].join('\n'),
+    )
+    expect(yaml).toContain(
+      ['    - toFQDNs:', '        - matchName: "example.com"', '        - matchPattern: "*.example.org"', '      toPorts:'].join('\n'),
+    )
+  })
+
+  it('counts toFQDNs as output', () => {
+    expect(ruleProducesNoOutput(emptyEgressRule({ toFQDNs: [{ matchName: 'example.com' }] }))).toBe(false)
+  })
+})

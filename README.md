@@ -108,7 +108,7 @@ Flags you repeat on every run, like `--kubeconfig` or `--hubble-namespace`, can 
 | [`blame`](https://tchellomello.github.io/guardbee/guide/commands.html#blame) | Which live policy (or default deny) allowed or dropped this pod's traffic? |
 | [`flows`](https://tchellomello.github.io/guardbee/guide/commands.html#flows) | What traffic is actually hitting this namespace? Filters follow hubble's flag names. |
 | [`policies`](https://tchellomello.github.io/guardbee/guide/commands.html#policies) | Which CNPs and CCNPs are live right now? |
-| [`record`](https://tchellomello.github.io/guardbee/guide/commands.html#record) · [`generate`](https://tchellomello.github.io/guardbee/guide/commands.html#generate) | What policy would allow exactly what this workload was seen doing? Records its traffic, writes the CNP, and refuses to print one that Cilium's engine says drops any recorded flow. Try it in the [Generate lab](https://tchellomello.github.io/guardbee/guide/generate-lab.html). |
+| [`record`](https://tchellomello.github.io/guardbee/guide/commands.html#record) · [`generate`](https://tchellomello.github.io/guardbee/guide/commands.html#generate) | What policy would allow exactly what this workload was seen doing? Records its traffic, writes the CNP (down to DNS names and HTTP paths, when Cilium's proxy saw them), and refuses to print one that Cilium's engine says drops any recorded flow. Try it in the [Generate lab](https://tchellomello.github.io/guardbee/guide/generate-lab.html). |
 | [`ui`](https://tchellomello.github.io/guardbee/guide/commands.html#ui) | All of the above in a local web UI with a graph-based policy editor. It calls the exact same functions as the CLI. |
 
 `verdict` also handles L7 rules: it judges each DNS query and HTTP request

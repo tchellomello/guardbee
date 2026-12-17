@@ -104,6 +104,65 @@ spec:
     expect(saved[0]).toMatchObject({ name: 'block-one-ip', origin: 'verdict', candidateYAML: scopedDeny })
   })
 
+  // What generate writes (HTTP paths, toFQDNs, a DNS rule) fits the
+  // editor: it is regenerated, not kept verbatim, and nothing is lost.
+  test('L7 rules and toFQDNs survive a trip through the editor', async ({ page }) => {
+    const l7 = `apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: app-orders-generated
+  namespace: orders
+spec:
+  endpointSelector:
+    matchLabels:
+      app: orders
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: orders-client
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: "/orders(\\\\?.*)?"
+              - method: POST
+                path: /orders
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s-app: kube-dns
+            io.kubernetes.pod.namespace: kube-system
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: example.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+`
+    await openTab(page, 'Policy Editor')
+    const ta = await openYamlModal(page)
+    await ta.fill(l7)
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText("the visual editor can't represent it faithfully")).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect.poll(() => outputYAML(page)).toContain('name: app-orders-generated')
+    const yaml = await outputYAML(page)
+    expect(yaml).toContain('path: "/orders(\\\\?.*)?"')
+    expect(yaml).toContain('method: "POST"')
+    expect(yaml).toContain('- matchPattern: "*"')
+    expect(yaml).toContain('    - toFQDNs:\n        - matchName: "example.com"')
+  })
+
   test('a multi-document paste says so instead of dropping the rest', async ({ page }) => {
     await openTab(page, 'Policy Editor')
     const ta = await openYamlModal(page)
@@ -133,6 +192,27 @@ test.describe('Policy Editor — form inputs', () => {
     const yaml = await outputYAML(page)
     expect(yaml).toContain('"10.0.0.0/8"')
     expect(yaml).toContain('"192.168.1.0/24"')
+  })
+
+  test('an HTTP rule and a DNS name can be typed on a rule', async ({ page }) => {
+    await openTab(page, 'Policy Editor')
+    await openIngressRule(page)
+    await page.getByRole('button', { name: '+ Add Port' }).click()
+    await page.getByLabel('L7 rules for port 80').selectOption('http')
+    await typeInto(page, page.getByLabel('HTTP path 1'), '/orders(\\?.*)?')
+    await expect(page.getByLabel('HTTP path 1')).toHaveValue('/orders(\\?.*)?')
+    await typeInto(page, page.getByLabel('HTTP method 1'), 'POST')
+    await expect.poll(() => outputYAML(page)).toContain('path: "/orders(\\\\?.*)?"')
+    expect(await outputYAML(page)).toContain('- method: "POST"')
+    await page.getByRole('button', { name: 'Close' }).click()
+
+    await page.locator('.react-flow__node', { hasText: 'Egress Traffic' }).click()
+    await page.getByRole('button', { name: '+ Add Egress Rule' }).click()
+    const fqdns = page.getByTestId('rule-fqdns')
+    await fqdns.getByRole('button', { name: '+ Add Name' }).click()
+    await typeInto(page, fqdns.getByLabel('DNS name 1', { exact: true }), 'api.example.com')
+    await expect(fqdns.getByLabel('DNS name 1', { exact: true })).toHaveValue('api.example.com')
+    await expect.poll(() => outputYAML(page)).toContain('    - toFQDNs:\n        - matchName: "api.example.com"')
   })
 
   // Regression: rows were keyed by label name, so they merged, reordered

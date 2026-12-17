@@ -11,18 +11,26 @@ package main
 // evidence about that, shown beside the policy; neither is a guarantee.
 //
 // Known v1 simplifications (documented, not silent — also in the README):
-//   - L3/L4 only: TCP/UDP by exact destination port. ICMP and other
-//     protocols get no rules (counted in the output), and the L7 parts of
-//     observed traffic (DNS names, HTTP paths) are not turned into rules yet.
-//   - Destinations outside the cluster become toEntities: world plus the
-//     port, not per-IP CIDRs: those break as CDN/SaaS IPs rotate, and the
-//     self-check could not verify them anyway — Cilium gives an IP cidr:
-//     labels only once a policy selects its prefix (ipcache), which the
-//     embedded engine does not model, so recorded traffic to
-//     reserved:world never matches a new toCIDR rule. toFQDNs replaces this
-//     in a later slice.
-//   - Only FORWARDED flows become rules; traffic dropped today (including
-//     audit-mode verdicts) is listed, never allowed.
+//   - TCP/UDP by exact destination port. ICMP and other protocols get no
+//     rules (counted in the output).
+//   - L7 only where Hubble recorded it, i.e. behind Cilium's proxy:
+//     destination_names become toFQDNs matchName (exact, one per name),
+//     HTTP requests become http rules with the recorded method and the
+//     exact escaped path (generate_l7.go). Nothing is generalized. The
+//     proxy has to be on that traffic while recording: --visibility-policy
+//     prints an allow-all policy that puts it there, for the user to apply.
+//     Its name is the generated policy's, so every judgment here uses
+//     replace semantics. No HTTP rules when Hubble redacts URL queries or
+//     the capture doesn't say (opts.httpOff): path rules match the query.
+//   - Outside destinations without a recorded name become toEntities:
+//     world plus the port, not per-IP CIDRs: those break as CDN/SaaS IPs
+//     rotate, and the self-check could not verify them anyway — Cilium
+//     gives an IP cidr: labels only once a policy selects its prefix
+//     (ipcache), which the embedded engine does not model, so recorded
+//     traffic to reserved:world never matches a new toCIDR rule.
+//   - Only FORWARDED (and REDIRECTED, the L4 half of proxied traffic)
+//     flows become rules; traffic dropped today (including audit-mode
+//     verdicts) is listed, never allowed.
 //   - A direction with no observed traffic is left out of the policy
 //     entirely (it stays default-allow), rather than emitted as deny-all.
 
@@ -68,20 +76,27 @@ type generateOptions struct {
 	// unticked rows. Their flows are then expected to be dropped, so the
 	// self-check and holdout skip them.
 	exclude map[string]bool
+	// httpOff says why recorded HTTP requests can't become rules (and
+	// aren't judged): Hubble redacting URL queries, or a capture that
+	// doesn't say whether it did. "" generates them.
+	httpOff string
 }
 
 // peer is the other side of an edge, already in the form it takes in the
 // policy: endpoint labels or an entity.
 type peer struct {
-	Kind   string            `json:"kind"` // endpoints, entity
+	Kind   string            `json:"kind"` // endpoints, fqdn, entity
 	Labels map[string]string `json:"labels,omitempty"`
 	Entity string            `json:"entity,omitempty"`
+	Name   string            `json:"name,omitempty"` // fqdn: the exact DNS name
 }
 
 func (p peer) key() string {
 	switch p.Kind {
 	case "entity":
 		return "entity:" + p.Entity
+	case "fqdn":
+		return "fqdn:" + p.Name
 	}
 	keys := make([]string, 0, len(p.Labels))
 	for k := range p.Labels {
@@ -99,6 +114,8 @@ func (p peer) display() string {
 	switch p.Kind {
 	case "entity":
 		return p.Entity
+	case "fqdn":
+		return p.Name
 	}
 	ns := p.Labels[nsLabelKey]
 	var parts []string
@@ -126,6 +143,13 @@ type generatedEdge struct {
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
 	Excluded  bool      `json:"excluded"`
+	// DNS: DNS requests to this peer went through Cilium's DNS proxy; with
+	// any toFQDNs rule in the policy, the rule to it keeps a DNS rule so
+	// the proxy goes on learning the IPs behind the names.
+	DNS bool `json:"dns"`
+	// HTTP is every request recorded on this edge, exact; empty when none
+	// was (no proxy while recording) or httpOff.
+	HTTP []httpPath `json:"http"`
 }
 
 func edgeID(dir string, p peer, proto string, port uint16) string {
@@ -328,7 +352,7 @@ func hasCIDRLabel(ep *flowpb.Endpoint) bool {
 }
 
 // classify picks the flows the subject took part in and that a policy has
-// to keep allowing: forwarded, not a reply, TCP/UDP with a real port.
+// to keep allowing: forwarded (or redirected to the proxy), not a reply, TCP/UDP with a real port.
 // Everything else is counted in skipped by reason; dropped subject traffic
 // is returned apart, to be listed and never allowed.
 func classify(m *subjectMatcher, flows []*flowpb.Flow, opts generateOptions) (used, dropped []subjectFlow, skipped map[string]int, err error) {
@@ -359,11 +383,23 @@ func classify(m *subjectMatcher, flows []*flowpb.Flow, opts generateOptions) (us
 			skipped["no destination port"]++
 			continue
 		}
-		forwarded := f.GetVerdict() == flowpb.Verdict_FORWARDED
+		// REDIRECTED is the L4 half of traffic handed to Cilium's proxy
+		// (an L7 rule): not dropped, its L7 record carries the outcome.
+		forwarded := f.GetVerdict() == flowpb.Verdict_FORWARDED || f.GetVerdict() == flowpb.Verdict_REDIRECTED
 		var sides []subjectFlow
 		if srcSel && opts.direction != "ingress" {
-			p, perr := peerFor(f.GetDestination(), opts)
-			sides = append(sides, subjectFlow{flow: f, dir: "egress", peer: p, ok: perr == nil, edge: edgeID("egress", p, proto, port)})
+			// A destination outside the cluster that Hubble has names for
+			// is one toFQDNs edge per name: any of them would let Cilium's
+			// name manager label the IP, and the workload looked up each.
+			if names := flowFQDNs(f); len(names) > 0 {
+				for _, n := range names {
+					p := peer{Kind: "fqdn", Name: n}
+					sides = append(sides, subjectFlow{flow: f, dir: "egress", peer: p, ok: true, edge: edgeID("egress", p, proto, port)})
+				}
+			} else {
+				p, perr := peerFor(f.GetDestination(), opts)
+				sides = append(sides, subjectFlow{flow: f, dir: "egress", peer: p, ok: perr == nil, edge: edgeID("egress", p, proto, port)})
+			}
 		}
 		if dstSel && opts.direction != "egress" {
 			p, perr := peerFor(f.GetSource(), opts)
@@ -398,17 +434,30 @@ func l4Port(l4 *flowpb.Layer4) (string, uint16) {
 }
 
 // aggregate folds subject flows into edges, sorted for stable output.
-func aggregate(flows []subjectFlow, exclude map[string]bool) []generatedEdge {
+func aggregate(flows []subjectFlow, exclude map[string]bool, httpOff string) []generatedEdge {
 	byID := map[string]*generatedEdge{}
+	paths := map[string]map[string]*httpPath{}
 	for _, s := range flows {
 		t := s.flow.GetTime().AsTime().UTC()
 		e, ok := byID[s.edge]
 		if !ok {
 			proto, port := l4Port(s.flow.GetL4())
-			e = &generatedEdge{ID: s.edge, Direction: s.dir, Peer: s.peer, PeerName: s.peer.display(), Protocol: proto, Port: port, FirstSeen: t, LastSeen: t, Excluded: exclude[s.edge]}
+			e = &generatedEdge{ID: s.edge, Direction: s.dir, Peer: s.peer, PeerName: s.peer.display(), Protocol: proto, Port: port, FirstSeen: t, LastSeen: t, Excluded: exclude[s.edge], HTTP: []httpPath{}}
 			byID[s.edge] = e
+			paths[s.edge] = map[string]*httpPath{}
 		}
 		e.Flows++
+		e.DNS = e.DNS || isDNSRequest(s.flow)
+		if method, path, query, ok := flowHTTPPath(s.flow); ok && httpOff == "" {
+			k := method + " " + path
+			h := paths[s.edge][k]
+			if h == nil {
+				h = &httpPath{Method: method, Path: path}
+				paths[s.edge][k] = h
+			}
+			h.Requests++
+			h.Query = h.Query || query
+		}
 		if t.Before(e.FirstSeen) {
 			e.FirstSeen = t
 		}
@@ -417,14 +466,18 @@ func aggregate(flows []subjectFlow, exclude map[string]bool) []generatedEdge {
 		}
 	}
 	out := make([]generatedEdge, 0, len(byID))
-	for _, e := range byID {
+	for id, e := range byID {
+		for _, h := range paths[id] {
+			e.HTTP = append(e.HTTP, *h)
+		}
+		sortHTTPPaths(e.HTTP)
 		out = append(out, *e)
 	}
 	sort.Slice(out, func(i, j int) bool { return edgeLess(out[i], out[j]) })
 	return out
 }
 
-var peerKindOrder = map[string]int{"endpoints": 0, "entity": 1}
+var peerKindOrder = map[string]int{"endpoints": 0, "fqdn": 1, "entity": 2}
 
 func edgeLess(a, b generatedEdge) bool {
 	if a.Direction != b.Direction {
@@ -504,6 +557,7 @@ func renderPolicy(opts generateOptions, name string, edges []generatedEdge, head
 	}
 	fmt.Fprintf(&b, "apiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata:\n  name: %s\n  namespace: %s\nspec:\n", yamlString(name), yamlString(opts.subject.namespace))
 	writeSelectorYAML(&b, "  endpointSelector", opts.subject)
+	hasFQDN := slices.ContainsFunc(edges, func(e generatedEdge) bool { return e.Peer.Kind == "fqdn" && !e.Excluded })
 	for _, dir := range []string{"ingress", "egress"} {
 		var groups [][]generatedEdge
 		for _, e := range edges {
@@ -521,13 +575,16 @@ func renderPolicy(opts generateOptions, name string, edges []generatedEdge, head
 		}
 		fmt.Fprintf(&b, "  %s:\n", dir)
 		for _, g := range groups {
-			writeRuleYAML(&b, dir, g)
+			writeRuleYAML(&b, dir, g, dir == "egress" && hasFQDN)
 		}
 	}
 	return b.String()
 }
 
-func writeRuleYAML(b *bytes.Buffer, dir string, g []generatedEdge) {
+// writeRuleYAML writes one peer's rule. dnsRules adds a DNS rule (any name)
+// to the ports DNS requests were recorded on: a toFQDNs rule only works
+// while the workload's DNS goes through Cilium's DNS proxy.
+func writeRuleYAML(b *bytes.Buffer, dir string, g []generatedEdge, dnsRules bool) {
 	var evidence []string
 	low := false
 	for _, e := range g {
@@ -553,13 +610,39 @@ func writeRuleYAML(b *bytes.Buffer, dir string, g []generatedEdge) {
 		for _, k := range keys {
 			fmt.Fprintf(b, "            %s: %s\n", yamlString(k), yamlString(p.Labels[k]))
 		}
+	case "fqdn":
+		fmt.Fprintf(b, "    - toFQDNs:\n        - matchName: %s\n", yamlString(p.Name))
 	case "entity":
 		if p.Entity == "world" && dir == "egress" {
-			b.WriteString("    # Any destination outside the cluster on these ports: narrow it (toFQDNs/toCIDR) by hand before merging.\n")
+			b.WriteString("    # Any destination outside the cluster on these ports, recorded without a DNS name: narrow it (toFQDNs/toCIDR) by hand before merging.\n")
 		}
 		fmt.Fprintf(b, "    - %sEntities:\n        - %s\n", from, yamlString(p.Entity))
 	}
-	b.WriteString("      toPorts:\n        - ports:\n")
+	// Ports with L7 rules get a toPorts entry each; the rest share one.
+	b.WriteString("      toPorts:\n")
+	var plain []generatedEdge
+	for _, e := range g {
+		switch {
+		case dnsRules && e.DNS:
+			writePortYAML(b, []generatedEdge{e})
+			b.WriteString("          rules:\n            dns:\n              - matchPattern: \"*\"\n")
+		case len(e.HTTP) > 0:
+			writePortYAML(b, []generatedEdge{e})
+			b.WriteString("          rules:\n            http:\n")
+			for _, h := range e.HTTP {
+				fmt.Fprintf(b, "              # %d request(s)\n              - method: %s\n                path: %s\n", h.Requests, yamlString(h.Method), yamlString(h.pathRegex()))
+			}
+		default:
+			plain = append(plain, e)
+		}
+	}
+	if len(plain) > 0 {
+		writePortYAML(b, plain)
+	}
+}
+
+func writePortYAML(b *bytes.Buffer, g []generatedEdge) {
+	b.WriteString("        - ports:\n")
 	for _, e := range g {
 		fmt.Fprintf(b, "            - port: %s\n              protocol: %s\n", yamlString(strconv.Itoa(int(e.Port))), e.Protocol)
 	}
@@ -568,7 +651,7 @@ func writeRuleYAML(b *bytes.Buffer, dir string, g []generatedEdge) {
 // buildPolicy aggregates flows into edges and renders and parses the
 // policy. The parse is Cilium's own: a policy it rejects is a generator bug.
 func buildPolicy(logger *slog.Logger, used []subjectFlow, opts generateOptions, header []string) ([]generatedEdge, string, api.Rules, error) {
-	edges := aggregate(used, opts.exclude)
+	edges := aggregate(used, opts.exclude, opts.httpOff)
 	yaml := renderPolicy(opts, policyName(opts), edges, header)
 	rules, err := parseCandidateYAML(logger, []byte(yaml), opts.subject.namespace)
 	if err != nil {
@@ -579,10 +662,18 @@ func buildPolicy(logger *slog.Logger, used []subjectFlow, opts generateOptions, 
 
 // judgeAgainst judges the subject flows (once each, excluded edges left
 // out) with baseline+candidate, returning what would newly drop.
+//
+// The candidate REPLACES any baseline policy of the same name, as applying
+// the generated file does: above all the visibility policy it was recorded
+// under, which allows everything and would make every flow pass.
 func judgeAgainst(logger *slog.Logger, baselineRules api.Rules, skipped []string, candidate api.Rules, flows []subjectFlow, opts generateOptions) (checkResult, error) {
-	_, _, _, base, cand, err := buildVerdictEnginesFromRules(logger, baselineRules, skipped, candidate, false)
+	_, _, _, base, cand, err := buildVerdictEnginesFromRules(logger, baselineRules, skipped, candidate, true)
 	if err != nil {
 		return checkResult{}, err
+	}
+	if opts.httpOff != "" {
+		reason := opts.httpOff
+		cand.httpGate = func() string { return reason }
 	}
 	defer base.close(logger)
 	defer cand.close(logger)
@@ -599,7 +690,11 @@ func judgeAgainst(logger *slog.Logger, baselineRules api.Rules, skipped []string
 	res := checkResult{Judged: len(batch) - comp.counts.notSimulated}
 	for i, r := range comp.rows {
 		if r.change == "NEWLY_DROPPED" {
-			res.NewlyDropped = append(res.NewlyDropped, fmt.Sprintf("%s -> %s %s:%d (%dx)", r.src, r.dstDisplay(), r.proto, r.port, comp.rowCounts[i]))
+			req := ""
+			if r.l7Request != "" {
+				req = " " + r.l7Request
+			}
+			res.NewlyDropped = append(res.NewlyDropped, fmt.Sprintf("%s -> %s %s:%d%s (%dx)", r.src, r.dstDisplay(), r.proto, r.port, req, comp.rowCounts[i]))
 		}
 	}
 	res.Passed = len(res.NewlyDropped) == 0
@@ -639,14 +734,14 @@ func generatePolicy(logger *slog.Logger, flows []*flowpb.Flow, baselineRules api
 	header := []string{
 		fmt.Sprintf("Generated by %s generate from %d observed flow(s) of %q in %s, %s – %s.", binName, len(used), opts.subject.raw, opts.subject.namespace, res.From.Format(time.RFC3339), res.To.Format(time.RFC3339)),
 		"Only traffic seen in that window is allowed: anything it missed (cron jobs, failover, renewals) will be dropped.",
-		"Before merging, re-run: " + binName + " verdict -n " + opts.subject.namespace + " <this file>  (against fresh live traffic).",
+		"Before merging, re-run: " + binName + " verdict --replace-existing -n " + opts.subject.namespace + " <this file>  (against fresh live traffic).",
 	}
 	edges, yaml, rules, err := buildPolicy(logger, used, opts, header)
 	if err != nil {
 		return nil, err
 	}
 	res.Edges, res.YAML = edges, yaml
-	for _, d := range aggregate(dropped, nil) {
+	for _, d := range aggregate(dropped, nil, opts.httpOff) {
 		res.Dropped = append(res.Dropped, d)
 	}
 	for _, dir := range []string{"ingress", "egress"} {
@@ -656,6 +751,13 @@ func generatePolicy(logger *slog.Logger, flows []*flowpb.Flow, baselineRules api
 		if !slices.ContainsFunc(edges, func(e generatedEdge) bool { return e.Direction == dir && !e.Excluded }) {
 			res.Notes = append(res.Notes, fmt.Sprintf("no %s traffic kept: the policy has no %s section, so %s stays as it is today", dir, dir, dir))
 		}
+	}
+	hasFQDN := slices.ContainsFunc(edges, func(e generatedEdge) bool { return e.Peer.Kind == "fqdn" && !e.Excluded })
+	if hasFQDN && !slices.ContainsFunc(edges, func(e generatedEdge) bool { return e.DNS && !e.Excluded && e.Direction == "egress" }) {
+		res.Notes = append(res.Notes, "the policy has toFQDNs rules but no DNS rule: no DNS request of the workload was recorded (or its edge is excluded), and toFQDNs only works while DNS goes through Cilium's DNS proxy")
+	}
+	if opts.httpOff != "" && slices.ContainsFunc(used, func(s subjectFlow) bool { _, _, _, ok := flowHTTPPath(s.flow); return ok }) {
+		res.Notes = append(res.Notes, "HTTP requests were recorded, but no HTTP rules were generated: "+opts.httpOff)
 	}
 	if n := skipped["not TCP/UDP (no rule generated)"]; n > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d non-TCP/UDP flow(s) (e.g. ICMP) got no rule; under default deny they will be dropped", n))
@@ -719,7 +821,8 @@ func runGenerate(args []string) {
 	var selector, direction, name, recordTo, format string
 	var flowsFiles, peerKeys []string
 	var duration time.Duration
-	var allowIncomplete bool
+	var allowIncomplete, visibility bool
+	var httpPortsRaw []string
 	fs.StringVar(&selector, "selector", "", `label selector of the workload to generate a policy for, as kubectl -l takes it (e.g. "app=checkout")`)
 	fs.StringArrayVar(&flowsFiles, "flows-file", nil, "capture file(s) from "+binName+" record (or hubble observe -o jsonpb output). Repeatable")
 	fs.DurationVar(&duration, "duration", 0, "instead of --flows-file: record live for this long, then generate")
@@ -729,6 +832,8 @@ func runGenerate(args []string) {
 	fs.StringVar(&name, "name", "", "metadata.name of the generated policy (default: derived from --selector)")
 	fs.BoolVar(&allowIncomplete, "allow-incomplete", false, "generate even when the capture says traffic may be missing (lost events, unavailable nodes, gaps)")
 	fs.StringVar(&format, "format", "yaml", "output: yaml (the policy on stdout, report on stderr) or json (everything on stdout)")
+	fs.BoolVar(&visibility, "visibility-policy", false, "print the policy to record under instead: allows everything, and sends DNS (and --http-port) through Cilium's proxy so Hubble records the names and paths toFQDNs and HTTP rules are generated from. Same name as the generated policy")
+	fs.StringSliceVar(&httpPortsRaw, "http-port", nil, "with --visibility-policy: TCP port(s) whose HTTP requests to record, in both directions. Repeatable")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, `Usage: %[1]s generate -n <namespace> --selector <labels> (--flows-file <capture>... | --duration D) [flags]
 
@@ -749,10 +854,16 @@ flows. Judge it again against fresh traffic before merging:
 A capture that says traffic may be missing (Hubble lost events, unavailable
 nodes, reconnect gaps) is refused (exit %[3]d) unless --allow-incomplete.
 
+DNS names and HTTP paths: Hubble only records them for traffic Cilium's
+proxy handles. Record under the policy --visibility-policy prints (apply it,
+record, generate), and destinations outside the cluster become toFQDNs
+rules by exact name, HTTP requests rules.http by method and exact path.
+Without it, they stay toEntities: world and port-only rules.
+
 Flags:
 `, binName, exitGenerateRefused, exitGenerateIncomplete)
 		fs.PrintDefaults()
-		fmt.Fprintf(os.Stderr, "\nExamples:\n  %[1]s generate -n shop --selector app=checkout --flows-file checkout.flows.jsonl.gz > checkout-cnp.yaml\n  %[1]s generate -n shop --selector app=checkout --duration 10m > checkout-cnp.yaml\n  %[1]s generate -n shop --selector app=checkout --direction ingress --flows-file checkout.flows.jsonl.gz\n", binName)
+		fmt.Fprintf(os.Stderr, "\nExamples:\n  %[1]s generate -n shop --selector app=checkout --flows-file checkout.flows.jsonl.gz > checkout-cnp.yaml\n  %[1]s generate -n shop --selector app=checkout --duration 10m > checkout-cnp.yaml\n  %[1]s generate -n shop --selector app=checkout --direction ingress --flows-file checkout.flows.jsonl.gz\n  %[1]s generate -n shop --selector app=checkout --visibility-policy --http-port 8080 > visibility.yaml\n", binName)
 	}
 	_ = fs.Parse(args)
 	mustApplyConfig(fs)
@@ -769,6 +880,17 @@ Flags:
 	opts := generateOptions{subject: subject, direction: direction, peerLabelKeys: peerKeys, name: name}
 	if err := opts.validate(format); err != nil {
 		fail(1, err)
+	}
+	httpPorts, err := parseHTTPPorts(httpPortsRaw)
+	if err != nil {
+		fail(1, err)
+	}
+	if visibility {
+		fmt.Print(visibilityPolicy(opts, httpPorts))
+		return
+	}
+	if len(httpPorts) > 0 {
+		fail(1, errors.New("--http-port only goes with --visibility-policy"))
 	}
 	if (len(flowsFiles) > 0) == (duration > 0) {
 		fail(1, errors.New("pass either --flows-file or --duration"))
@@ -857,6 +979,7 @@ func generateFromCapture(logger *slog.Logger, c *capture, problems []string, liv
 	if incomplete && !allowIncomplete {
 		return &generateResult{Refused: refusedIncomplete, Problems: problems, Notes: []string{}, Skipped: map[string]int{}, Edges: []generatedEdge{}, Dropped: []generatedEdge{}}, nil
 	}
+	opts.httpOff = c.httpOff()
 	baselineRules, skippedBaseline, fromLive, err := captureBaseline(logger, c, opts.subject.namespace, liveBaseline)
 	if err != nil {
 		return nil, err

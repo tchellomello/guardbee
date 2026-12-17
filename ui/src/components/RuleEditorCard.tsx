@@ -16,7 +16,7 @@ import {
 } from '../shared/podLabels'
 import { useAnchoredPosition } from '../shared/useAnchoredPosition'
 import { parseCommaList, sameList } from '../shared/draftInputs'
-import type { EgressRule, EndpointSelectorRule, IngressRule, K8sServiceRef, Protocol } from '../policy'
+import type { EgressRule, EndpointSelectorRule, FQDNMatch, IngressRule, K8sServiceRef, PortRule, Protocol } from '../policy'
 
 export function RuleEditorCard({
   ruleNumber,
@@ -79,8 +79,20 @@ export function RuleEditorCard({
   }
 
   function handleUpdatePort(idx: number, port: string, protocol: Protocol) {
-    const nextPorts = rule.toPorts.map((p, i) => (i === idx ? { port, protocol } : p))
+    const nextPorts = rule.toPorts.map((p, i) => (i === idx ? { ...p, port, protocol } : p))
     onUpdate({ ...rule, toPorts: nextPorts })
+  }
+
+  function handleUpdatePortRule(idx: number, next: PortRule) {
+    onUpdate({ ...rule, toPorts: rule.toPorts.map((p, i) => (i === idx ? next : p)) })
+  }
+
+  // toFQDNs — egress allow rules only: Cilium's EgressDenyRule has no
+  // toFQDNs, and a deny port can't carry L7 rules either.
+  const fqdns = isIngress ? [] : ((rule as EgressRule).toFQDNs ?? [])
+  const l7Allowed = !rule.deny
+  function setFQDNs(next: FQDNMatch[]) {
+    onUpdate({ ...rule, toFQDNs: next } as EgressRule)
   }
 
   function handleRemovePort(idx: number) {
@@ -270,6 +282,29 @@ export function RuleEditorCard({
         </div>
       )}
 
+      {!isIngress && l7Allowed && (
+        <div className="space-y-2 pt-2 border-t border-line/60" data-testid="rule-fqdns">
+          <div className="flex items-center justify-between">
+            <label className="text-[0.65rem] font-semibold uppercase tracking-wider text-ink-dim">
+              DNS names (toFQDNs)
+            </label>
+            <button
+              type="button"
+              onClick={() => setFQDNs([...fqdns, { matchName: '' }])}
+              className="text-[0.65rem] text-signal hover:underline cursor-pointer"
+            >
+              + Add Name
+            </button>
+          </div>
+          <FQDNMatchList
+            entries={fqdns}
+            onChange={setFQDNs}
+            label="DNS name"
+            emptyText="No DNS names. Cilium learns their IPs from DNS answers, so the workload's DNS must go through the proxy (a dns rule on port 53)."
+          />
+        </div>
+      )}
+
       {/* Entities & CIDRs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-line/60">
         <div>
@@ -331,9 +366,10 @@ export function RuleEditorCard({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           {rule.toPorts.map((p, idx) => (
-            <div key={idx} className="flex items-center gap-1 border border-line bg-void px-2 py-1 text-xs">
+            <div key={idx} className="border border-line bg-void px-2 py-1 text-xs">
+            <div className="flex items-center gap-1">
               <input
                 type="text"
                 value={p.port}
@@ -359,6 +395,8 @@ export function RuleEditorCard({
                 ✕
               </button>
             </div>
+            {l7Allowed && <PortL7Editor port={p} onChange={(next) => handleUpdatePortRule(idx, next)} />}
+            </div>
           ))}
           {rule.toPorts.length === 0 && (
             <span className="text-xs text-ink-faint italic">Any port / protocol allowed</span>
@@ -366,6 +404,161 @@ export function RuleEditorCard({
         </div>
       </div>
     </div>
+  )
+}
+
+// A port's L7 rules: none, HTTP (method + path regexes) or DNS (names or
+// patterns). One kind per port, as in Cilium. Switching kind drops the
+// other kind's rules, which is visible in the YAML right away.
+function PortL7Editor({ port, onChange }: { port: PortRule; onChange: (next: PortRule) => void }) {
+  const kind = port.http?.length ? 'http' : port.dns?.length ? 'dns' : 'none'
+  const { http: _h, dns: _d, ...plain } = port
+  return (
+    <div className="mt-1 space-y-1" data-testid="port-l7">
+      <label className="flex items-center gap-1 text-[11px] text-ink-dim">
+        L7
+        <select
+          aria-label={`L7 rules for port ${port.port}`}
+          value={kind}
+          onChange={(e) => {
+            const v = e.target.value
+            if (v === 'http') onChange({ ...plain, http: [{ method: 'GET', path: '/' }] })
+            else if (v === 'dns') onChange({ ...plain, dns: [{ matchPattern: '*' }] })
+            else onChange(plain)
+          }}
+          className="bg-panel border border-line px-1 font-mono text-ink text-[11px] focus:outline-none cursor-pointer"
+        >
+          <option value="none">none (any traffic)</option>
+          <option value="http">HTTP</option>
+          <option value="dns">DNS</option>
+        </select>
+      </label>
+      {kind === 'http' &&
+        (port.http ?? []).map((h, i) => (
+          <div key={i} className="flex items-center gap-1">
+            <input
+              type="text"
+              aria-label={`HTTP method ${i + 1}`}
+              value={h.method}
+              placeholder="any method"
+              onChange={(e) =>
+                onChange({ ...plain, http: (port.http ?? []).map((x, j) => (j === i ? { ...x, method: e.target.value } : x)) })
+              }
+              className="w-20 border border-line bg-void px-1 font-mono text-ink focus:border-signal focus:outline-none"
+            />
+            <input
+              type="text"
+              aria-label={`HTTP path ${i + 1}`}
+              value={h.path}
+              placeholder="any path (regex)"
+              onChange={(e) =>
+                onChange({ ...plain, http: (port.http ?? []).map((x, j) => (j === i ? { ...x, path: e.target.value } : x)) })
+              }
+              className="w-48 border border-line bg-void px-1 font-mono text-ink focus:border-signal focus:outline-none"
+            />
+            <button
+              type="button"
+              aria-label={`Remove HTTP rule ${i + 1}`}
+              onClick={() => {
+                const next = (port.http ?? []).filter((_, j) => j !== i)
+                onChange(next.length ? { ...plain, http: next } : plain)
+              }}
+              className="text-ink-dim hover:text-drop cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+      {kind === 'http' && (
+        <button
+          type="button"
+          onClick={() => onChange({ ...plain, http: [...(port.http ?? []), { method: 'GET', path: '/' }] })}
+          className="text-[11px] text-signal hover:underline cursor-pointer"
+        >
+          + HTTP rule
+        </button>
+      )}
+      {kind === 'dns' && (
+        <>
+          <FQDNMatchList
+            entries={port.dns ?? []}
+            onChange={(next) => onChange(next.length ? { ...plain, dns: next } : plain)}
+            label="DNS rule"
+          />
+          <button
+            type="button"
+            onClick={() => onChange({ ...plain, dns: [...(port.dns ?? []), { matchPattern: '' }] })}
+            className="text-[11px] text-signal hover:underline cursor-pointer"
+          >
+            + DNS rule
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+// Rows of Cilium FQDNSelectors: exact name or "*" pattern, then the value.
+function FQDNMatchList({
+  entries,
+  onChange,
+  label,
+  emptyText,
+}: {
+  entries: FQDNMatch[]
+  onChange: (next: FQDNMatch[]) => void
+  label: string
+  emptyText?: string
+}) {
+  if (entries.length === 0) return emptyText ? <p className="text-xs text-ink-faint italic">{emptyText}</p> : null
+  return (
+    <>
+      {entries.map((f, i) => {
+        const isPattern = f.matchPattern !== undefined && f.matchName === undefined
+        const value = (isPattern ? f.matchPattern : f.matchName) ?? ''
+        return (
+          <div key={i} className="flex items-center gap-1 text-xs">
+            <select
+              aria-label={`${label} ${i + 1} match`}
+              value={isPattern ? 'pattern' : 'name'}
+              onChange={(e) =>
+                onChange(
+                  entries.map((x, j) =>
+                    j === i ? (e.target.value === 'pattern' ? { matchPattern: value } : { matchName: value }) : x,
+                  ),
+                )
+              }
+              className="bg-panel border border-line px-1 font-mono text-ink text-[11px] focus:outline-none cursor-pointer"
+            >
+              <option value="name">matchName</option>
+              <option value="pattern">matchPattern</option>
+            </select>
+            <input
+              type="text"
+              aria-label={`${label} ${i + 1}`}
+              value={value}
+              placeholder={isPattern ? '*.example.com' : 'api.example.com'}
+              onChange={(e) =>
+                onChange(
+                  entries.map((x, j) =>
+                    j === i ? (isPattern ? { matchPattern: e.target.value } : { matchName: e.target.value }) : x,
+                  ),
+                )
+              }
+              className="w-48 border border-line bg-void px-1 font-mono text-ink focus:border-signal focus:outline-none"
+            />
+            <button
+              type="button"
+              aria-label={`Remove ${label} ${i + 1}`}
+              onClick={() => onChange(entries.filter((_, j) => j !== i))}
+              className="text-ink-dim hover:text-drop cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )
+      })}
+    </>
   )
 }
 

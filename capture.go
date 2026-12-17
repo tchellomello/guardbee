@@ -55,6 +55,20 @@ type captureHeader struct {
 	PinnedCilium  string            `json:"pinnedCilium"`
 	ClusterCilium string            `json:"clusterCilium,omitempty"`
 	Baseline      *baselinePolicies `json:"baseline,omitempty"`
+	// HTTPNotJudged is newHTTPGate's answer when recording started: why
+	// recorded URLs can't be trusted for path rules ("" when they can).
+	// nil in a capture from before it was recorded: unknown, so no path
+	// rules are generated from it.
+	HTTPNotJudged *string `json:"httpNotJudged,omitempty"`
+}
+
+// httpOff is why this capture's HTTP requests can't become rules or be
+// judged; "" when they can.
+func (c *capture) httpOff() string {
+	if c.header == nil || c.header.HTTPNotJudged == nil {
+		return "the capture does not say whether Hubble redacted URL queries while recording (record it again with this version)"
+	}
+	return *c.header.HTTPNotJudged
 }
 
 type captureTrailer struct {

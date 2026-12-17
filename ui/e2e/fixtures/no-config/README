@@ -1,0 +1,1 @@
+Deliberately empty: XDG_CONFIG_HOME for the e2e server (playwright.config.ts), so no guardbee/config.toml is ever read.

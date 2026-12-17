@@ -46,6 +46,8 @@ complete -c guardbee -n "__fish_seen_subcommand_from flows blame verdict" -l htt
 complete -c guardbee -n "__fish_seen_subcommand_from flows blame verdict" -l http-status -x -d "only HTTP responses with this status code or class (e.g. 5+)"
 complete -c guardbee -n "__fish_seen_subcommand_from verdict generate" -l flows-file -r -F -d "capture file to judge/generate from"
 complete -c guardbee -n "__fish_seen_subcommand_from record generate" -l selector -x -d "label selector of the workload (e.g. app=checkout)"
+complete -c guardbee -n "__fish_seen_subcommand_from generate" -l visibility-policy -d "print the allow-all policy that makes Hubble record DNS names and HTTP paths"
+complete -c guardbee -n "__fish_seen_subcommand_from generate" -l http-port -x -d "with --visibility-policy, also send HTTP on this port through the proxy"
 complete -c guardbee -n "__fish_seen_subcommand_from record generate" -l duration -x -d "record for this long (e.g. 2h)"
 complete -c guardbee -n "__fish_seen_subcommand_from record" -l output -s o -r -F -d "capture file to write (.gz compresses)"
 complete -c guardbee -n "__fish_seen_subcommand_from record" -l until -x -d "stop at this RFC3339 time"

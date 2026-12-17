@@ -16,6 +16,6 @@ describe('editorRefusal', () => {
     expect(editorRefusal({ valid: true, policy, lossy: true, documents: 3 })).toContain('holds 3 policies')
   })
   it('refuses a policy the editor would lose rules from', () => {
-    expect(editorRefusal({ valid: true, policy, lossy: true })).toContain('L7 HTTP/DNS rules')
+    expect(editorRefusal({ valid: true, policy, lossy: true })).toContain('HTTP host or header matching')
   })
 })

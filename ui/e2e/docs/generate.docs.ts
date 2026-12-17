@@ -1,6 +1,7 @@
 // Screenshots for the Generate lab (docs/guide/generate-lab.md), from data
-// recorded on the Lab running lab/generate/orders.yaml: two real captures
-// (one quiet window, one the nightly audit job ran into) and the two real
+// recorded on the Lab running lab/generate/orders.yaml under the visibility
+// policy: two real captures (one quiet window, one the nightly audit job
+// ran into) and the two real
 // /api/verdict answers for the audit job's flows. Upload, generate and the
 // Policy Editor's parsing run for real against the binary; only the
 // endpoints that need a cluster (pods, verdict) are answered from those
@@ -19,10 +20,10 @@ const VERDICT_DROP = JSON.parse(fixture('verdict-audit-drop.json').toString())
 const VERDICT_CLEAN = JSON.parse(fixture('verdict-audit-clean.json').toString())
 
 const PODS: Record<string, { name: string; labels: Record<string, string> }[]> = {
-  orders: [{ name: 'orders-6fdc485dcc-l59d7', labels: { app: 'orders', 'pod-template-hash': '6fdc485dcc' } }],
+  orders: [{ name: 'orders-776666f958-9p2sb', labels: { app: 'orders', 'pod-template-hash': '776666f958' } }],
   webapp: [
-    { name: 'orders-client-7d9f8b6c5-x2k4p', labels: { app: 'orders-client', 'pod-template-hash': '7d9f8b6c5' } },
-    { name: 'orders-audit-now-wsgwj', labels: { app: 'orders-audit', 'batch.kubernetes.io/job-name': 'orders-audit-now' } },
+    { name: 'orders-client-bb46c875b-tpq49', labels: { app: 'orders-client', 'pod-template-hash': 'bb46c875b' } },
+    { name: 'orders-audit-now-rqvc6', labels: { app: 'orders-audit', 'batch.kubernetes.io/job-name': 'orders-audit-now' } },
   ],
 }
 
@@ -70,10 +71,24 @@ test('generate-01-workload', async ({ page }) => {
   await form.screenshot({ path: out('generate-01-workload') })
 })
 
+test('generate-visibility', async ({ page }) => {
+  await openTab(page, 'Generate')
+  const form = visibleForm(page)
+  await form.getByLabel('Namespace', { exact: true }).fill('orders')
+  await form.getByLabel('Endpoint selector').fill('app=orders')
+  const box = page.getByTestId('visibility-box')
+  await box.getByText('Record DNS names and HTTP paths').click()
+  await box.getByLabel('HTTP ports (optional)').fill('8080')
+  await box.getByRole('button', { name: 'Show visibility policy' }).click()
+  await expect(box.getByTestId('visibility-yaml')).toContainText('port: "8080"')
+  await page.mouse.move(0, 0)
+  await box.screenshot({ path: out('generate-visibility') })
+})
+
 test('generate-02-result', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 })
   await generateFrom(page, ORDERS)
-  await expect(page.getByText('Edges · 3 of 3 allowed')).toBeVisible()
+  await expect(page.getByText('Edges · 4 of 4 allowed')).toBeVisible()
   await frameAt(page, page.getByRole('heading', { name: 'Generated app-orders-generated' }))
   await page.screenshot({ path: out('generate-02-result') })
 })
@@ -108,15 +123,20 @@ test('generate-05-to-07-verdict-and-edit', async ({ page }) => {
   await page.route('**/api/verdict', (r) => r.fulfill({ json: VERDICT_DROP }))
   await page.getByRole('button', { name: /Test in Verdict Simulator/ }).click()
   await page.getByRole('button', { name: 'Run verdict' }).click()
-  await expect(page.getByText('50 real flow(s) would BREAK')).toBeVisible()
+  await expect(page.getByText('315 real flow(s) would BREAK')).toBeVisible()
   const run = page.getByText(/^Run #1$/i).first()
   await frameAt(page, run)
   await page.screenshot({ path: out('generate-05-verdict-drop') })
 
-  const row = page.locator('table:visible tbody tr', { hasText: 'TCP:8080' })
-  await row.getByRole('button', { name: '+ Add to Policy' }).click()
+  const row = page.locator('table:visible tbody tr', { hasText: 'orders-audit-now-rqvc6' })
+  await row.getByRole('button', { name: '+ Add to Policy' }).first().click()
   await expect(page.getByText(/Editing: Ingress Source/i)).toBeVisible()
-  await expect(page.getByText('orders-audit-now-wsgwj').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByText('orders-audit-now-rqvc6').filter({ visible: true }).first()).toBeVisible()
+  // The added rule opens all of 8080 to the job; narrow it to the one
+  // request it makes, the rule lab/generate/orders-with-audit.yaml has.
+  await page.getByLabel('L7 rules for port 8080').selectOption('http')
+  await page.getByLabel('HTTP path 1').fill('/orders/export')
+  await page.mouse.move(0, 0)
   await page.screenshot({ path: out('generate-06-add-rule'), animations: 'disabled', timeout: 10_000 })
 
   await page.getByRole('button', { name: /Close/ }).filter({ visible: true }).first().click()
@@ -124,7 +144,10 @@ test('generate-05-to-07-verdict-and-edit', async ({ page }) => {
   await page.route('**/api/verdict', (r) => r.fulfill({ json: VERDICT_CLEAN }))
   await page.getByRole('button', { name: /Test in Verdict Simulator/ }).click()
   await page.getByRole('button', { name: 'Run verdict' }).click()
-  await expect(page.getByText(/No regressions/i)).toBeVisible()
+  // Nothing dropped; the HTTP-filtered ports show as L7_CHANGED, since the
+  // baseline (the visibility policy) allowed any request on them.
+  await expect(page.locator('table:visible tbody tr', { hasText: 'L7_CHANGED' }).first()).toBeVisible()
+  await expect(page.getByText(/would BREAK/)).toHaveCount(0)
   await frameAt(page, page.getByText(/^Run #1$/i).first())
   await page.screenshot({ path: out('generate-07-verdict-clean') })
 })

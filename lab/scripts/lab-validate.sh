@@ -9,9 +9,11 @@
 # docs/guide/lab.md). The two candidates are the lab guide's own:
 #   looks-correct.yaml — must regress (exit 2, NEWLY_DROPPED present)
 #   merge-ready.yaml   — must pass clean (exit 0)
-# then the Generate lab (lab/generate/): a policy recorded and generated for
-# orders passes its own checks and fresh traffic, drops the nightly
-# CronJob it never saw (exit 2), and the hand-edited policy fixes that,
+# then the Generate lab (lab/generate/): under the visibility policy, a
+# policy recorded and generated for orders has toFQDNs and HTTP path rules,
+# passes its own checks and fresh traffic, drops the nightly CronJob it
+# never saw (exit 2), the hand-edited policy fixes that and, applied,
+# refuses an unlisted path (403),
 # plus examples/postgres-metrics-http-only.yaml — the scrape newly behind an
 # HTTP rule must be L7_CHANGED (exit 5 with --fail-on-l7)
 # and, with real L7 policies applied (lab/l7/), per-request verdicts: an
@@ -126,16 +128,26 @@ echo "=== lab-validate: merge-ready.yaml must pass clean (exit 0) ==="
 expect_verdict lab/candidates/merge-ready.yaml 0
 echo
 echo "=== lab-validate: the Generate lab (lab/generate/, docs/guide/generate-lab.md) ==="
-# The walkthrough's story, asserted: a policy generated from a minute of
-# orders traffic passes its own checks and a verdict on fresh traffic, yet
+# The walkthrough's story, asserted: under the visibility policy (DNS and
+# HTTP 8080 through Cilium's proxy, so Hubble records names and paths), a
+# policy generated from a minute of orders traffic has toFQDNs and exact
+# HTTP rules, passes its own checks and a verdict on fresh traffic, yet
 # drops the nightly orders-audit CronJob it never saw; the hand-edited
-# lab/generate/orders-with-audit.yaml lets it through. Recorded forward, not
-# with --since: rewinding the ring can report lost events, which generate
-# rightly refuses (exit 3), so that one case is retried.
+# lab/generate/orders-with-audit.yaml lets it through and, applied, refuses
+# a path it doesn't list. Every verdict uses --replace-existing: the
+# generated policy has the visibility policy's name and replaces it.
+# Recorded forward, not with --since: rewinding the ring can report lost
+# events, which generate rightly refuses (exit 3), so that case is retried.
 kubectl apply -f lab/generate/orders.yaml
 kubectl -n orders rollout status deployment/orders --timeout=180s
 kubectl -n webapp rollout status deployment/orders-client --timeout=180s
 gen_dir=$(mktemp -d)
+"./$bin" generate --kubeconfig "$kubeconfig" -n orders --selector app=orders \
+	--visibility-policy --http-port 8080 >"$gen_dir/visibility.yaml"
+NS=orders expect_verdict "$gen_dir/visibility.yaml" 0
+kubectl apply -f "$gen_dir/visibility.yaml"
+# Let the proxy take over DNS and HTTP before the recording starts.
+sleep 15
 for ((attempt = 1; attempt <= 3; attempt++)); do
 	rm -f "$gen_dir/orders.flows.jsonl.gz"
 	"./$bin" record --kubeconfig "$kubeconfig" -n orders --selector app=orders \
@@ -150,9 +162,10 @@ if [[ $got -ne 0 ]]; then
 	echo "FAIL: generate exited $got, expected 0" >&2
 	exit 1
 fi
-for peer in '"app": "orders-client"' '"app": "postgres"' '"k8s-app": "kube-dns"'; do
-	if ! grep -qF "$peer" "$gen_dir/generated.yaml"; then
-		echo "FAIL: generated policy has no rule for $peer:" >&2
+for want in '"app": "orders-client"' '"app": "postgres"' '"k8s-app": "kube-dns"' \
+	'- matchName: "example.com"' '- matchPattern: "*"' 'path: "/orders(\\?.*)?"' '- method: "POST"'; do
+	if ! grep -qF -- "$want" "$gen_dir/generated.yaml"; then
+		echo "FAIL: generated policy has no $want:" >&2
 		cat "$gen_dir/generated.yaml" >&2
 		exit 1
 	fi
@@ -161,12 +174,32 @@ if grep -qF '"app": "orders-audit"' "$gen_dir/generated.yaml"; then
 	echo "FAIL: generated policy already allows orders-audit; the CronJob ran during the recording" >&2
 	exit 1
 fi
-echo "PASS: generated policy allows orders-client, postgres and DNS, and not orders-audit"
-NS=orders expect_verdict "$gen_dir/generated.yaml" 0
+echo "PASS: generated policy allows orders-client by path, postgres, DNS and example.com by name, and not orders-audit"
+NS=orders expect_verdict "$gen_dir/generated.yaml" 0 --replace-existing
 kubectl -n webapp create job --from=cronjob/orders-audit orders-audit-now
 kubectl -n webapp wait --for=condition=complete job/orders-audit-now --timeout=120s
-NS=orders expect_verdict "$gen_dir/generated.yaml" 2 --from-label k8s:app=orders-audit
-NS=orders expect_verdict lab/generate/orders-with-audit.yaml 0 --from-label k8s:app=orders-audit
+NS=orders expect_verdict "$gen_dir/generated.yaml" 2 --replace-existing --from-label k8s:app=orders-audit
+NS=orders expect_verdict lab/generate/orders-with-audit.yaml 0 --replace-existing --from-label k8s:app=orders-audit
+# Applied, the L7 rules enforce: a listed path answers, an unlisted one gets
+# Envoy's 403. Retried while the agents pick the policy up.
+kubectl apply -f lab/generate/orders-with-audit.yaml
+orders_url=http://orders.orders.svc.cluster.local:8080
+for ((attempt = 1; attempt <= 10; attempt++)); do
+	admin=$(kubectl -n webapp exec deploy/orders-client -- wget -S -T 3 -O /dev/null "$orders_url/admin" 2>&1 || true)
+	listed=0
+	kubectl -n webapp exec deploy/orders-client -- wget -q -T 3 -O /dev/null "$orders_url/orders?id=1" || listed=$?
+	if grep -q ' 403 ' <<<"$admin" && [[ $listed -eq 0 ]]; then
+		break
+	fi
+	sleep 3
+done
+if ! grep -q ' 403 ' <<<"$admin" || [[ $listed -ne 0 ]]; then
+	echo "FAIL: applied orders-with-audit.yaml: want /orders?id=1 answered and /admin 403, got wget exit $listed and:" >&2
+	echo "$admin" >&2
+	exit 1
+fi
+echo "PASS: applied, /orders?id=1 is answered and /admin gets 403 from the proxy"
+kubectl delete -f lab/generate/orders-with-audit.yaml
 kubectl delete -f lab/generate/orders.yaml
 kubectl -n webapp delete job orders-audit-now --ignore-not-found
 rm -rf "$gen_dir"

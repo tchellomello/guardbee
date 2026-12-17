@@ -9,7 +9,7 @@ export function editorRefusal(res: PolicyParseResult): string | null {
     return `This candidate holds ${res.documents} policies; the Policy Editor edits one at a time. Keep editing it here.`
   }
   if (res.lossy) {
-    return "The Policy Editor can't represent everything in this policy (L7 HTTP/DNS rules, toFQDNs, TLS/SNI, or scoped deny rules), so it would lose rules. Keep editing it here."
+    return "The Policy Editor can't represent everything in this policy (HTTP host or header matching, TLS/SNI, Envoy listeners, or some scoped deny rules), so it would lose rules. Keep editing it here."
   }
   return null
 }

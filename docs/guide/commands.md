@@ -319,10 +319,11 @@ The file holds every flow to or from the selected pods, the CiliumNetworkPolicie
 
 ## `generate`
 
-Generates a CiliumNetworkPolicy for one workload from its recorded traffic: every TCP/UDP peer and port it was seen using, in either direction.
+Generates a CiliumNetworkPolicy for one workload from its recorded traffic: every TCP/UDP peer and port it was seen using, in either direction, plus the DNS names and HTTP requests Hubble recorded for it.
 
 ```
 guardbee generate -n <namespace> --selector <labels> (--flows-file <capture>... | --duration D) [flags] > policy.yaml
+guardbee generate -n <namespace> --selector <labels> --visibility-policy [--http-port P]... > visibility.yaml
 ```
 
 | Flag | Meaning |
@@ -334,8 +335,22 @@ guardbee generate -n <namespace> --selector <labels> (--flows-file <capture>... 
 | `--name` | `metadata.name` of the policy (default: derived from `--selector`) |
 | `--allow-incomplete` | Generate even when the capture says traffic may be missing |
 | `--format` | `yaml` (policy on stdout, report on stderr) or `json` (everything on stdout) |
+| `--visibility-policy` | Print the [visibility policy](#names-and-paths) for the workload instead, and exit |
+| `--http-port` | With `--visibility-policy`: also send HTTP on this TCP port through the proxy. Repeatable or comma-separated |
 
 **How peers are written.** A pod in any namespace is selected by its namespace plus the first preferred label it carries, never by labels that change on every rollout or job run (`pod-template-hash`, `controller-revision-hash`, the StatefulSet pod name, Job labels). Reserved identities become entities (`host`, `remote-node`, `kube-apiserver`, `health`, `ingress`). Anything outside the cluster becomes `toEntities: world` with the exact port, marked in the file for you to narrow before merging: per-IP CIDRs would break as CDN and SaaS addresses rotate. Each rule carries a comment with its evidence (flows, first and last seen), and a rule seen fewer than 3 times is marked `LOW CONFIDENCE`. Traffic dropped today is listed, never allowed.
+
+### Names and paths
+
+Hubble records a DNS name or an HTTP path only for traffic Cilium's proxy handles, which is traffic some policy already gives an L7 rule. `--visibility-policy` prints one for the workload: it allows all ingress and egress, and sends DNS (port 53, any name) and HTTP on each `--http-port` through the proxy. It has the generated policy's name, so applying the generated policy later replaces it. GuardBee never applies it; check it with `guardbee verdict` first (expect 0 `NEWLY_DROPPED`; `NEWLY_ALLOWED` rows mean live policies restrict the workload today, and it lifts that while applied), then `kubectl apply` it before recording.
+
+From a capture recorded under it:
+
+- **Outside destinations with a recorded name** become `toFQDNs` with `matchName`, one per name, on the recorded port. Traffic to outside addresses without a name stays `toEntities: world`. A policy with `toFQDNs` also gets a `dns` rule (`matchPattern: "*"`) on the DNS port it was recorded on: Cilium learns a name's addresses from DNS answers its proxy sees.
+- **HTTP requests** become `http` rules on their port: the method as recorded and the exact path, escaped as a regex. A path seen with a query string matches any query (`/orders(\?.*)?`), since Envoy matches the path with its query. Nothing is generalized; a path with an ID in it is one rule per ID seen.
+- **No HTTP rules** are written when Hubble redacts URL queries (`hubble-redact-http-urlquery`), or the capture doesn't say whether it did (recorded with an older version): the path rules could then miss queries. The report says so, and the port keeps its L4 rule.
+
+The self-check, holdout and verdict judge the generated policy as **replacing** a live policy of the same name, which is the visibility policy. Judge it the same way before merging: `guardbee verdict --replace-existing`.
 
 **What it checks before printing anything.**
 
@@ -345,7 +360,7 @@ guardbee generate -n <namespace> --selector <labels> (--flows-file <capture>... 
 | Holdout | Was the window long enough? A policy built from the first 80% of the window is judged on the last 20%; anything it would drop is listed |
 | Saturation | Was the workload still showing new peers at the end? Edges first seen in the last 20% are counted |
 
-> **The self-check proves the translation, not that the policy is safe.** Traffic the recording never saw (cron jobs, failover paths, certificate renewals) is dropped once the policy enforces default deny. Use the holdout and saturation results to decide whether to record longer, and judge the policy again against fresh traffic before merging: `guardbee verdict -n <namespace> policy.yaml`. The [Generate lab](generate-lab.html) shows that loop end to end.
+> **The self-check proves the translation, not that the policy is safe.** Traffic the recording never saw (cron jobs, failover paths, certificate renewals) is dropped once the policy enforces default deny. Use the holdout and saturation results to decide whether to record longer, and judge the policy again against fresh traffic before merging: `guardbee verdict --replace-existing -n <namespace> policy.yaml`. The [Generate lab](generate-lab.html) shows that loop end to end.
 
 | Exit code | Meaning |
 |---|---|
@@ -356,7 +371,7 @@ guardbee generate -n <namespace> --selector <labels> (--flows-file <capture>... 
 
 ### Generate in the UI
 
-The **Generate** tab runs the same pipeline. Enter the namespace and endpoint selector (both autocomplete, as in the other tabs: namespaces from the cluster, `key=value` terms from that namespace's live pods without per-replica labels like `pod-template-hash`; peer label keys suggest the same), then either **Record live** (up to 15 minutes; use `guardbee record` for longer windows) or **Upload capture** (a `record` file fills in the namespace and selector for you; the upload view shows the `guardbee record` and `guardbee generate` commands for your namespace and selector, ready to copy). The tab shows the checks above, the edges with a checkbox each, and the policy: untick an edge and the policy is regenerated and checked again from the same capture. **Check in Verdict** sends it to the Verdict tab, **✎ Edit in Policy Editor** opens it there to add or change rules by hand, and **Download capture** saves the recording for use with the CLI. Captures are kept by the `ui` process in a private temporary directory (the 8 most recent), removed when `ui` is stopped with Ctrl-C or SIGTERM.
+The **Generate** tab runs the same pipeline. Enter the namespace and endpoint selector (both autocomplete, as in the other tabs: namespaces from the cluster, `key=value` terms from that namespace's live pods without per-replica labels like `pod-template-hash`; peer label keys suggest the same), then either **Record live** (up to 15 minutes; use `guardbee record` for longer windows) or **Upload capture** (a `record` file fills in the namespace and selector for you; the upload view shows the `guardbee record` and `guardbee generate` commands for your namespace and selector, ready to copy). The tab shows the checks above, the edges with a checkbox each, and the policy: untick an edge and the policy is regenerated and checked again from the same capture. **Check in Verdict** sends it to the Verdict tab, **✎ Edit in Policy Editor** opens it there to add or change rules by hand, and **Download capture** saves the recording for use with the CLI. **Record DNS names and HTTP paths** shows the visibility policy for the namespace, selector and HTTP ports you enter, with **Copy**, **Check in Verdict**, and the matching CLI command; the edge table's **L7 rules** column lists the paths and the DNS rule. Captures are kept by the `ui` process in a private temporary directory (the 8 most recent), removed when `ui` is stopped with Ctrl-C or SIGTERM.
 
 The [Generate lab](generate-lab.html) walks through the whole loop on the Lab: record, generate, judge in Verdict, catch a nightly job the recording missed, and add its rule by hand.
 
@@ -407,7 +422,7 @@ Work in progress is kept in the browser (localStorage), never sent to the cluste
 ### Moving between Verdict and the Policy Editor
 
 - **✎ Edit in Policy Editor** (above the Verdict candidate) opens the candidate there to edit visually; **Test in Verdict Simulator** brings it back.
-- A candidate with several policies, or with rules the visual editor can't represent (L7 HTTP/DNS rules, `toFQDNs`, TLS/SNI, scoped deny rules), stays in Verdict with the reason shown instead of losing those rules. An unsaved editor draft is only replaced after you confirm.
+- The editor handles `toFQDNs` (exact names and patterns) and per-port L7 rules: HTTP by method and path, or DNS names and patterns. A candidate with several policies, or with rules the visual editor can't represent (HTTP host or header matching, TLS/SNI, Envoy listeners, some scoped deny rules), stays in Verdict with the reason shown instead of losing those rules. An unsaved editor draft is only replaced after you confirm.
 - **To import a policy** into the Policy Editor, paste it into **⤢ Expand / Edit**. The text stays exactly as you typed or pasted it, and the editor updates whenever it parses. **💾 Save** inside that box saves the text itself, including a policy the visual editor can't represent and a paste with several `---`-separated policies; those are saved as-is and open in Verdict.
 
 ### Reading the graphs

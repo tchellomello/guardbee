@@ -43,7 +43,7 @@ _guardbee_complete() {
             if [[ "$prev" == "--flows-file" || "$prev" == "--record-to" ]]; then
                 COMPREPLY=($(compgen -f -- "$cur"))
             else
-                COMPREPLY=($(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --flows-file --duration --record-to --direction --peer-label-keys --name --allow-incomplete --format" -- "$cur"))
+                COMPREPLY=($(compgen -W "--debug -D --kubeconfig --config --hubble-namespace --hubble-addr --namespace -n --selector --flows-file --duration --record-to --direction --peer-label-keys --name --allow-incomplete --format --visibility-policy --http-port" -- "$cur"))
             fi
             ;;
         ui)

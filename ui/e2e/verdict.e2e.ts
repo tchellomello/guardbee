@@ -161,9 +161,9 @@ test.describe('Verdict tab', () => {
   })
 
   test('Edit in Policy Editor refuses what the editor would lose, and keeps the text', async ({ page }) => {
-    // /api/policy/parse runs for real: L7 rules and several documents can't
-    // live in the single-policy, port-only editor.
-    const l7 = LOOKS_CORRECT_CNP.replace('              protocol: TCP\n', '              protocol: TCP\n          rules:\n            http:\n              - method: GET\n')
+    // /api/policy/parse runs for real: HTTP header matching and several
+    // documents can't live in the single-policy editor (method + path only).
+    const l7 = LOOKS_CORRECT_CNP.replace('              protocol: TCP\n', '              protocol: TCP\n          rules:\n            http:\n              - method: GET\n                headers: ["X-Token: a"]\n')
     await openTab(page, 'Verdict')
     const form = visibleForm(page)
     const ta = form.locator('textarea')
@@ -171,7 +171,7 @@ test.describe('Verdict tab', () => {
 
     await ta.fill(l7)
     await edit.click()
-    await expect(page.getByTestId('edit-in-editor-error')).toContainText('L7 HTTP/DNS rules')
+    await expect(page.getByTestId('edit-in-editor-error')).toContainText('HTTP host or header matching')
     await expect(page.getByRole('button', { name: 'Verdict', exact: true })).toHaveClass(/bg-signal/)
     await expect(ta).toHaveValue(l7)
 

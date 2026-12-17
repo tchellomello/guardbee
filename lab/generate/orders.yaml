@@ -5,12 +5,16 @@
 #
 # - orders (namespace: orders): looks up and connects to
 #   postgres.postgres.svc.cluster.local:5432 every 4s (DNS egress on
-#   UDP:53, Postgres egress on TCP:5432) and serves HTTP on TCP:8080.
-#   No network readinessProbe, so no kubelet traffic joins the recording.
-# - orders-client (namespace: webapp): calls orders:8080 every 5s, the
-#   ingress a recording of a few minutes sees.
+#   UDP:53, Postgres egress on TCP:5432), calls https://example.com every
+#   10s (an outside destination with a DNS name: toFQDNs once recorded
+#   under the visibility policy) and serves HTTP on TCP:8080. No network
+#   readinessProbe, so no kubelet traffic joins the recording.
+# - orders-client (namespace: webapp): calls orders:8080 every 5s with
+#   GET /orders, GET /orders?id=<n> and POST /orders, the ingress (and,
+#   under the visibility policy, the HTTP paths) a recording of a few
+#   minutes sees.
 # - orders-audit (namespace: webapp): a nightly CronJob that sweeps
-#   orders:8080 at 03:00. A recording of a few minutes never sees it,
+#   orders:8080/orders/export at 03:00. A recording of a few minutes never sees it,
 #   which is the point: the lab triggers it by hand to show what a
 #   generated policy does to traffic outside its window.
 apiVersion: v1
@@ -45,6 +49,10 @@ spec:
             - |
               (while true; do
                 printf 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok' | nc -l -p 8080 >/dev/null 2>&1 || true
+              done) &
+              (while true; do
+                wget -q -T 3 -O /dev/null https://example.com || true
+                sleep 10
               done) &
               while true; do
                 pg_isready -h postgres.postgres.svc.cluster.local -p 5432 -t 2 >/dev/null 2>&1 || true
@@ -87,8 +95,15 @@ spec:
             - sh
             - -c
             - |
+              i=0
               while true; do
-                wget -q -T 2 -O /dev/null http://orders.orders.svc.cluster.local:8080 || true
+                i=$((i + 1))
+                base=http://orders.orders.svc.cluster.local:8080
+                case $((i % 3)) in
+                  0) wget -q -T 2 -O /dev/null "$base/orders" || true ;;
+                  1) wget -q -T 2 -O /dev/null "$base/orders?id=$i" || true ;;
+                  2) wget -q -T 2 -O /dev/null --post-data "item=$i" "$base/orders" || true ;;
+                esac
                 sleep 5
               done
 ---
@@ -118,6 +133,6 @@ spec:
                 - -c
                 - |
                   for i in $(seq 1 20); do
-                    wget -q -T 2 -O /dev/null http://orders.orders.svc.cluster.local:8080 || true
+                    wget -q -T 2 -O /dev/null http://orders.orders.svc.cluster.local:8080/orders/export || true
                     sleep 1
                   done

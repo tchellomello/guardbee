@@ -1,6 +1,6 @@
 // The Generate tab's view logic (GeneratePanel.tsx), kept here so it is
 // unit-tested without a DOM.
-import type { GenerateResult, Pod } from '../api'
+import type { GeneratedEdge, GenerateResult, Pod } from '../api'
 import { nonVolatileLabels } from './podLabels'
 
 // ui_generate.go's maxLiveRecord: longer recordings belong in "guardbee record".
@@ -156,4 +156,31 @@ export async function editInEditor(yaml: string, open: () => Promise<string | nu
   } catch (err) {
     return { yaml, reason: err instanceof Error ? err.message : String(err) }
   }
+}
+
+// What an edge's rule carries besides the port, for the edge table: the
+// recorded HTTP requests (path with "?…" when queries were seen, which the
+// rule allows), or that DNS goes through the proxy. A DNS rule is only
+// written when the policy also has toFQDNs rules (generate.go writeRuleYAML).
+export function edgeL7(e: GeneratedEdge, hasFQDN: boolean): string[] {
+  if (e.http?.length) return e.http.map((h) => `${h.method} ${h.path}${h.query ? '?…' : ''}`)
+  if (e.dns && hasFQDN) return ['DNS (any name, through the proxy)']
+  return []
+}
+
+export function hasFQDNEdges(edges: GeneratedEdge[]): boolean {
+  return edges.some((e) => e.peer.kind === 'fqdn' && !e.excluded)
+}
+
+// The --visibility-policy command for the CLI, filled from the form.
+export function visibilityCommand(namespace: string, selector: string, httpPorts: string): string {
+  const ns = namespace.trim() ? shellQuote(namespace.trim()) : '<namespace>'
+  const sel = selector.trim() ? shellQuote(selector.trim()) : '<selector>'
+  const ports = httpPorts
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p !== '')
+    .map((p) => ` --http-port ${shellQuote(p)}`)
+    .join('')
+  return `guardbee generate -n ${ns} --selector ${sel} --visibility-policy${ports} > visibility.yaml`
 }
