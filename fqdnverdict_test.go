@@ -185,6 +185,41 @@ func TestFQDNWithoutNamesIsNotSimulated(t *testing.T) {
 	}
 }
 
+// Real-cluster regression (#67): a toFQDNs policy for ANOTHER workload made
+// every world drop of this one not simulated, so --fail-on-dropped passed a
+// candidate that blocks real traffic. Only selectors in rules that select
+// the flow's source can lift its egress drop.
+func TestFQDNOtherWorkloadsSelectorDoesNotWithholdDrop(t *testing.T) {
+	other := strings.Replace(fqdnPolicy("matchName: api.github.com"), "app: webapp", "app: other", 1)
+	other = strings.Replace(other, "name: webapp-egress", "name: other-egress", 1)
+	const denyAll = `apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: webapp-deny
+  namespace: webapp
+spec:
+  endpointSelector:
+    matchLabels:
+      app: webapp
+  egress:
+    - {}
+`
+	for name, c := range map[string]struct{ baseline, candidate string }{
+		"live, other workload":      {other, other + "---\n" + denyAll},
+		"candidate, other workload": {"", other + "---\n" + denyAll},
+	} {
+		j := newFQDNJudge(t, c.baseline, c.candidate)
+		if got := j.change(worldFlow()); got != "NEWLY_DROPPED" {
+			t.Errorf("%s: got %q, want NEWLY_DROPPED", name, got)
+		}
+	}
+	// A selector in a rule that does select the source still withholds.
+	j := newFQDNJudge(t, "", fqdnPolicy("matchName: api.github.com"))
+	if got := j.change(worldFlow()); got != "" {
+		t.Errorf("source's own toFQDNs: got %q, want not simulated", got)
+	}
+}
+
 func TestFQDNRowNamesTheDestination(t *testing.T) {
 	// "reserved:world" alone doesn't say which site a toFQDNs verdict is
 	// about: the row carries the names, and each name is its own row.

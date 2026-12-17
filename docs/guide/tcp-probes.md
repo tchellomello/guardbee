@@ -201,7 +201,8 @@ Some things the standalone engine can't reproduce. Rather than give a reassuring
 | When | Then |
 |---|---|
 | A Kubernetes NetworkPolicy is in the correlated flow's source or destination namespace, or those namespaces' inventory can't be read | Simulation is suppressed: those policies are not part of this engine baseline. A NetworkPolicy's podSelector only selects Pods in its own namespace, so ones elsewhere in the cluster are ignored |
-| A CNP in those namespaces, any CCNP, or the candidate uses FQDN/L7 proxy semantics, `toServices`, named ports, or authentication (including test-always-fail) | Simulation is suppressed: the standalone endpoint owner does not provide those agent-side mechanisms. Out-of-scope CNPs still go to the engine |
+| A CNP in those namespaces, any CCNP, or the candidate uses `toServices`, named ports, or authentication (including test-always-fail) | Simulation is suppressed: the standalone endpoint owner does not provide those agent-side mechanisms. Out-of-scope CNPs still go to the engine |
+| A live or candidate policy whose `endpointSelector` selects the test's source or destination uses FQDN/L7 proxy semantics | Simulation is suppressed for the same reason. A proxy policy that selects other workloads in the same namespace doesn't affect this test |
 | Any baseline or candidate uses `cidrGroupRef` or `cidrGroupSelector` | Simulation is suppressed with an explicit **unverified** warning |
 | A baseline policy fails to parse | Simulation is suppressed |
 | Lost-event notifications, capture errors, overflow, or deadline cancellation | Simulation is suppressed; the observed flows and TCP/UDP runtime outcome are kept |

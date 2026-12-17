@@ -207,6 +207,48 @@ func TestProbeProxyGateScopedToFlowNamespaces(t *testing.T) {
 	}
 }
 
+// Real-cluster regression (#70): one workload's DNS-visibility/toFQDNs
+// policy withheld every probe simulation in its namespace, including Pods it
+// doesn't select. Only rules selecting the flow's source or destination can
+// put the probe's traffic behind the proxy.
+func TestProbeProxyGateScopedToSelectedEndpoints(t *testing.T) {
+	fqdn := func(app string) *ciliumv2.CiliumNetworkPolicy {
+		return &ciliumv2.CiliumNetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "fqdn-" + app, Namespace: "app"}, Spec: &api.Rule{
+			EndpointSelector: api.NewESFromMatchRequirements(map[string]string{"app": app}, nil),
+			Egress:           []api.EgressRule{{ToFQDNs: api.FQDNSelectorSlice{{MatchName: "example.com"}}}},
+		}}
+	}
+	ccnp := &ciliumv2.CiliumClusterwideNetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "fqdn-other"}, Spec: &api.Rule{
+		EndpointSelector: api.NewESFromMatchRequirements(map[string]string{"app": "other"}, nil),
+		Egress:           []api.EgressRule{{ToFQDNs: api.FQDNSelectorSlice{{MatchName: "example.com"}}}},
+	}}
+	const candidate = "apiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata:\n  name: allow\n  namespace: database\nspec:\n  endpointSelector:\n    matchLabels:\n      app: server\n  ingress:\n    - fromEntities: [all]\n"
+	otherCandidate := candidate + "---\napiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata:\n  name: other\n  namespace: app\nspec:\n  endpointSelector:\n    matchLabels:\n      app: other\n  egress:\n    - toFQDNs: [{matchName: example.com}]\n"
+	flows := []*flowpb.Flow{testProbeFlow(time.Now())}
+	for name, c := range map[string]struct {
+		objects   []runtime.Object
+		candidate string
+		wantSim   bool
+	}{
+		"CNP for another app":       {[]runtime.Object{fqdn("other")}, candidate, true},
+		"CCNP for another app":      {[]runtime.Object{ccnp}, candidate, true},
+		"candidate for another app": {nil, otherCandidate, true},
+		"CNP for the source":        {[]runtime.Object{fqdn("client")}, candidate, false},
+	} {
+		s, _ := testProbeServer(t)
+		s.cilium = ciliumfake.NewSimpleClientset(c.objects...)
+		rules, err := parseCandidateYAML(s.logger, []byte(c.candidate), "database")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := connectionProbeResponse{Namespace: "app"}
+		s.simulateProbe(context.Background(), rules, c.candidate, flows, &resp)
+		if (resp.Simulation != nil) != c.wantSim {
+			t.Errorf("%s: simulated=%v, want %v (%v)", name, resp.Simulation != nil, c.wantSim, resp.Warnings)
+		}
+	}
+}
+
 // Real-cluster regression: an unrelated NotReady node made every probe's
 // capture "incomplete" although neither endpoint ran there.
 func TestProbeDownOnPath(t *testing.T) {

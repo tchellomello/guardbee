@@ -26,6 +26,7 @@ import (
 	flowpb "github.com/cilium/cilium/api/v1/flow"
 	observerpb "github.com/cilium/cilium/api/v1/observer"
 	relaypb "github.com/cilium/cilium/api/v1/relay"
+	"github.com/cilium/cilium/pkg/labels"
 	"github.com/cilium/cilium/pkg/policy/api"
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -1457,8 +1458,8 @@ func (s *uiServer) simulateProbeWithMode(ctx context.Context, rules api.Rules, r
 		baselineRules = append(baselineRules, parsed...)
 		proxyRelevant = append(proxyRelevant, parsed...)
 	}
-	if probeProxyRules(append(proxyRelevant, rules...)) {
-		resp.Warnings = append(resp.Warnings, "Simulation inconclusive: a policy in "+strings.Join(sortedKeys(namespaces), ", ")+", a clusterwide policy, or the candidate uses FQDN or L7 proxy semantics not reproduced by this connectivity simulation")
+	if probeProxyRules(probeRulesSelecting(append(proxyRelevant, rules...), flows)) {
+		resp.Warnings = append(resp.Warnings, "Simulation inconclusive: a policy selecting this test's source or destination (live or candidate) uses FQDN or L7 proxy semantics not reproduced by this connectivity simulation")
 		return
 	}
 	n, skipped, replaced, base, candidate, err := buildVerdictEnginesFromRules(s.logger, baselineRules, nil, rules, replaceExisting)
@@ -1548,6 +1549,32 @@ func probeRawSemantics(raw []byte) error {
 		return nil
 	}
 	return walk(obj)
+}
+
+// probeRulesSelecting keeps the rules whose endpointSelector selects a
+// correlated flow's source or destination, matched with Cilium's own subject
+// selector (ruleSubject). A proxy rule on any other endpoint can't redirect
+// this probe's traffic, so it mustn't withhold the simulation.
+func probeRulesSelecting(rules api.Rules, flows []*flowpb.Flow) api.Rules {
+	var eps []labels.LabelArray
+	for _, f := range flows {
+		for _, ep := range []*flowpb.Endpoint{f.GetSource(), f.GetDestination()} {
+			if len(ep.GetLabels()) > 0 {
+				eps = append(eps, labels.ParseLabelArray(ep.GetLabels()...))
+			}
+		}
+	}
+	out := api.Rules{}
+	for _, r := range rules {
+		subject := ruleSubject(r)
+		for _, lbls := range eps {
+			if subject == nil || subject.Matches(lbls) {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func probeProxyRules(rules api.Rules) bool {

@@ -9,6 +9,7 @@ import (
 	"github.com/cilium/cilium/pkg/identity"
 	"github.com/cilium/cilium/pkg/labels"
 	"github.com/cilium/cilium/pkg/policy/api"
+	policytypes "github.com/cilium/cilium/pkg/policy/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -29,6 +30,9 @@ import (
 type fqdnSelector struct {
 	label string
 	re    *regexp.Regexp
+	// subject is the owning rule's endpointSelector: only an endpoint it
+	// selects gets egress allowed by this selector.
+	subject *policytypes.LabelSelector
 }
 
 // fqdnSelectorsOf compiles every toFQDNs selector in rules. EgressDeny has no
@@ -37,6 +41,7 @@ type fqdnSelector struct {
 func fqdnSelectorsOf(rules api.Rules) []fqdnSelector {
 	var out []fqdnSelector
 	for _, r := range rules {
+		subject := ruleSubject(r)
 		for _, eg := range r.Egress {
 			for _, sel := range eg.ToFQDNs {
 				re, err := sel.ToRegex()
@@ -44,11 +49,33 @@ func fqdnSelectorsOf(rules api.Rules) []fqdnSelector {
 					continue
 				}
 				l := sel.IdentityLabel()
-				out = append(out, fqdnSelector{label: l.String(), re: re})
+				out = append(out, fqdnSelector{label: l.String(), re: re, subject: subject})
 			}
 		}
 	}
 	return out
+}
+
+// ruleSubject is the selector Cilium builds from a rule's endpointSelector
+// to decide which endpoints the rule applies to (pkg/policy/utils
+// RulesToPolicyEntries), nil for a node rule, which selects no pod.
+func ruleSubject(r *api.Rule) *policytypes.LabelSelector {
+	if r.NodeSelector.LabelSelector != nil {
+		return nil
+	}
+	return policytypes.NewLabelSelector(r.EndpointSelector)
+}
+
+// fqdnSelectsSource reports whether any of sels belongs to a rule selecting
+// src, i.e. whether a toFQDNs selector could allow src's egress at all.
+func fqdnSelectsSource(sels []fqdnSelector, src *flowpb.Endpoint) bool {
+	lbls := labels.ParseLabelArray(src.GetLabels()...)
+	for _, s := range sels {
+		if s.subject != nil && s.subject.Matches(lbls) {
+			return true
+		}
+	}
+	return false
 }
 
 // fqdnCandidate reports whether toFQDNs could ever select this destination:
