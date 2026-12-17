@@ -286,6 +286,9 @@ func recordCapture(ctx context.Context, logger *slog.Logger, core kubernetes.Int
 	if v := detectClusterCiliumVersion(ctx, core, cfg); v.detected != "" {
 		h.ClusterCilium = v.detected
 	}
+	if f, err := readIPFamilies(ctx, core); err == nil {
+		h.IPFamilies = &f
+	}
 	w, err := createCapture(path, h)
 	if err != nil {
 		return nil, err

@@ -482,6 +482,9 @@ func judgeCaptureGroups(logger *slog.Logger, paths []string, kubeconfig, namespa
 	if err != nil {
 		return nil, err
 	}
+	if w := applyCaptureIPFamilies(c); w != "" {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
 	for _, p := range problems {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", p)
 	}

@@ -147,6 +147,14 @@ Consequences that follow directly from this, non-negotiably:
   flows sampled"). `fetchFlows` keeps the newest N (`newestFlows`);
   `--follow`'s initial backlog can't be trimmed the same way and may be
   up to N per node.
+- **IP families are process-global.** `labels.getWorldLabel` gives an IPv4
+  CIDR selector (and `0.0.0.0/0`) `reserved:world-ipv4` only when
+  `option.Config.EnableIPv6` is set too. The embedded defaults are
+  dual-stack, but a single-stack agent and Hubble use plain
+  `reserved:world`, so `toCIDR 0.0.0.0/0` read all-internet traffic as
+  `NEWLY_DROPPED` (#69). `ipfamilies.go` sets them from `cilium-config`
+  before any policy is parsed, and `record` stores them in the capture
+  header for offline judging.
 
 ## Known v1 simplifications (intentional, documented in code — don't "fix" silently)
 

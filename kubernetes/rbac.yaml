@@ -92,10 +92,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods/portforward"]
     verbs: ["create"]
-  # verdict reads only Hubble's redaction settings from this one ConfigMap,
-  # and only when it judges HTTP requests: a redacted URL query would make a
-  # path verdict a guess (httpverdict.go). Without it, HTTP requests are
-  # reported as not judged rather than guessed.
+  # verdict reads two things from this one ConfigMap: Hubble's redaction
+  # settings, when it judges HTTP requests (a redacted URL query would make
+  # a path verdict a guess, httpverdict.go), and enable-ipv4/enable-ipv6,
+  # which decide the world label of CIDR rules (ipfamilies.go). Without it,
+  # HTTP requests are reported as not judged and CIDR rules are judged as
+  # dual-stack, with a warning, rather than guessed.
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: ["cilium-config"]
