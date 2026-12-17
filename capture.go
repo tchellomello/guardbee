@@ -52,9 +52,13 @@ type captureHeader struct {
 	// PinnedCilium is the engine this binary embeds, ClusterCilium what the
 	// cluster's agents reported (empty when undetected): a capture judged by
 	// a later GuardBee should still say what it was recorded against.
-	PinnedCilium  string            `json:"pinnedCilium"`
-	ClusterCilium string            `json:"clusterCilium,omitempty"`
-	Baseline      *baselinePolicies `json:"baseline,omitempty"`
+	PinnedCilium  string `json:"pinnedCilium"`
+	ClusterCilium string `json:"clusterCilium,omitempty"`
+	// IPFamilies are the cluster's enable-ipv4/enable-ipv6 when recorded
+	// (ipfamilies.go): offline judging needs them to label world traffic
+	// the way the agents did. Absent in older captures.
+	IPFamilies *ipFamilies       `json:"ipFamilies,omitempty"`
+	Baseline   *baselinePolicies `json:"baseline,omitempty"`
 }
 
 type captureTrailer struct {

@@ -33,7 +33,7 @@ description: RBAC, kubeconfig, and running GuardBee's subcommands against a real
 | Services (all namespaces) | `get` (connectivity tests resolve a Service target) + `list` (the test's Host suggestions; without it the UI suggests Services seen in flows) |
 | Kubernetes `NetworkPolicy` inventory (all namespaces) | `list` for connectivity simulation completeness checks |
 | Cilium's namespace, `kube-system` by default (for `hubble-relay`) | pod `get`/`list` + port-forward. In `kube-system` that reaches every pod there; to avoid it, reach Relay's Service with `--hubble-addr` instead and drop these two rules |
-| `cilium-config` ConfigMap only, in Cilium's namespace | `get`, read when judging HTTP requests, to check whether Hubble redacts URL queries (without it, HTTP requests are left unjudged) |
+| `cilium-config` ConfigMap only, in Cilium's namespace | `get`: whether Hubble redacts URL queries (without it, HTTP requests are left unjudged), and the cluster's `enable-ipv4`/`enable-ipv6`, which decide how world traffic is labelled for `toCIDR`/`toCIDRSet` rules (without it, GuardBee judges as dual-stack and warns) |
 
 <div class="guarantee" markdown="1">
 

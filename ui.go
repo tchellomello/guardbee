@@ -14,6 +14,7 @@ package main
 // reports its effect, same as "verdict" does today.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	iofs "io/fs"
@@ -107,6 +108,13 @@ Flags:
 	if err != nil {
 		fmt.Fprintf(os.Stderr, binName+" ui: building clients: %v\n", err)
 		os.Exit(1)
+	}
+	// Process-global in Cilium: one UI server judges one cluster, so the
+	// families are set once here, from that cluster. A capture uploaded to
+	// the Generate tab is judged with them too (captureFamilyNote warns on
+	// a capture recorded with different ones).
+	if _, w := applyClusterIPFamilies(context.Background(), core); w != "" {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
 
 	logger := slog.Default()

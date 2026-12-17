@@ -799,6 +799,9 @@ Flags:
 	if err != nil {
 		fail(1, err)
 	}
+	if w := applyCaptureIPFamilies(c); w != "" {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
 	liveBaseline := func() (api.Rules, []string, error) {
 		_, cilium, _, err := newClientsets(flags.kubeconfig)
 		if err != nil {
@@ -868,6 +871,9 @@ func generateFromCapture(logger *slog.Logger, c *capture, problems []string, liv
 	res.Problems = problems
 	if fromLive {
 		res.Notes = append(res.Notes, "the capture has no policy snapshot, so it was judged against today's live policies")
+	}
+	if n := captureFamilyNote(c); n != "" {
+		res.Notes = append(res.Notes, n)
 	}
 	if !res.SelfCheck.Passed {
 		res.Refused, res.YAML = refusedSelfCheck, ""

@@ -233,6 +233,9 @@ Flags:
 		os.Exit(1)
 	}
 	warnOnVersionSkew(core, cfg)
+	if _, w := applyClusterIPFamilies(context.Background(), core); w != "" {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
 	target := resolveKubeTarget(flags.kubeconfig, cfg)
 
 	if follow {
