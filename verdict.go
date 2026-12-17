@@ -28,6 +28,10 @@ package main
 //     world/CIDR flow with no names under a toFQDNs candidate is not
 //     simulated. A flow whose source is outside the cluster has no egress
 //     policy to consult.
+//   - A world peer carries cidr: labels only for prefixes a live policy
+//     references (ipcache), so a toCIDR/toCIDRSet/CIDR-deny prefix that
+//     contains the flow's IP but is more specific than its labels can't be
+//     judged faithfully: such a flow is not simulated (cidrverdict.go).
 //   - DNS queries Hubble recorded are judged like the DNS proxy would
 //     (dnsverdict.go). Any other flow behind the L7 proxy (HTTP via Envoy,
 //     or a connection-level flow) is only compared on its rules: allowed at
@@ -835,6 +839,13 @@ func judgeFlow(logger *slog.Logger, baseline, candidate *verdictEngine, f *flowp
 		counts.notSimulated++
 		return nil
 	}
+	// A CIDR prefix more specific than the world peer's cidr: label can't be
+	// matched faithfully (cidrverdict.go): withheld on either engine, since
+	// a baseline rule hits the same blind spot.
+	if cidrUnlabeled(candidate.cidr, f) || cidrUnlabeled(baseline.cidr, f) {
+		counts.notSimulated++
+		return nil
+	}
 
 	// The L7 rules the proxy applies on each half, "" when not redirected.
 	// Only meaningful while L4 allows, so a both-denied flow stays UNCHANGED.
@@ -971,7 +982,7 @@ func printVerdictLegend(counts *verdictCounts) {
 		fmt.Printf("  %s      allowed at L4 either way, but the L7 proxy (Envoy / DNS proxy) now applies different request rules to it; DNS queries and HTTP requests Hubble recorded are judged on rows of their own — review the rules in brackets.\n", colorize(changeColor("L7_CHANGED"), "L7_CHANGED"))
 	}
 	if counts.notSimulated > 0 {
-		fmt.Printf("  %s   unresolved-identity or portless flows, or flows to an IP with no DNS name Hubble knows that a toFQDNs candidate would drop; this engine doesn't judge those (see README).\n", colorize(ansiGray, "not simulated"))
+		fmt.Printf("  %s   unresolved-identity or portless flows, flows to an IP with no DNS name Hubble knows that a toFQDNs candidate would drop, or world flows under a CIDR prefix more specific than any cidr: label Hubble has for them; this engine doesn't judge those (see README).\n", colorize(ansiGray, "not simulated"))
 	}
 	if counts.replySkipped > 0 {
 		fmt.Printf("  %s established-connection replies; connection tracking always allows these regardless of policy.\n", colorize(ansiGray, "reply (skipped)"))
@@ -1475,6 +1486,8 @@ type verdictEngine struct {
 	cache      map[identity.NumericIdentity]*policy.EndpointPolicy
 	// fqdn is every toFQDNs selector in this engine's rules (fqdnverdict.go).
 	fqdn []fqdnSelector
+	// cidr is every rule's CIDR prefixes, with its subject (cidrverdict.go).
+	cidr []cidrRulePrefixes
 	// httpGate (set on the candidate engine) says why HTTP requests can't
 	// be judged on this cluster, "" when they can; nil means they can
 	// (tests, no cluster). See newHTTPGate.
@@ -1506,6 +1519,7 @@ func newVerdictEngine(logger *slog.Logger, rules api.Rules, identities identity.
 		identities: identity.IdentityMap{},
 		cache:      map[identity.NumericIdentity]*policy.EndpointPolicy{},
 		fqdn:       fqdnSelectorsOf(rules),
+		cidr:       cidrPrefixesOf(rules),
 	}
 	for nid, lbls := range identities {
 		engine.identities[nid] = lbls

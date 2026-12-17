@@ -242,9 +242,18 @@ Consequences that follow directly from this, non-negotiably:
   and only knows what was recorded** (`generate.go` header comment,
   how-it-works.md). No `toCIDR` output: the engine does not model ipcache
   `cidr:` labels, so recorded `reserved:world` traffic never matches a new
-  CIDR rule and the self-check would refuse every such policy — the same
-  blind spot makes a `toCIDR` *candidate* in `verdict` read world traffic as
-  `NEWLY_DROPPED`. The self-check proves translation, not safety.
+  CIDR rule and the self-check would refuse every such policy. The
+  self-check proves translation, not safety.
+- **CIDR prefixes no live policy references are withheld** (#68,
+  `cidrverdict.go`). The agent labels an IP `cidr:<prefix>` only for live
+  prefixes, so a `toCIDR`/`toCIDRSet`/CIDR-deny prefix in a rule selecting
+  either endpoint, that contains the flow's world IP and is more specific
+  than every `cidr:` label Hubble has for it, makes that flow
+  `NOT_SIMULATED` on either engine. Judging it read an allow as
+  `NEWLY_DROPPED` and, worse, a deny as `UNCHANGED`. Prefixes from
+  `policy.GetCIDRPrefixes` (the importer's own collection, excepts
+  included); coarser or non-containing prefixes stay judged, since Cilium's
+  CIDR selectors match by containment.
 
 ## Repo layout
 

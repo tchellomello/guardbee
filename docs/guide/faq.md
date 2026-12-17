@@ -30,6 +30,7 @@ What GuardBee adds around the engine is documented, not hidden: the [known simpl
 - **Live policies using `fromNodes`/`toNodes`:** skipped and named in a warning; Hubble flows carry no node labels to match them against.
 - **Flows with no destination port** (port 0): counted as not simulated.
 - **A new `toFQDNs` selector** when the source pod's DNS doesn't go through Cilium's DNS proxy: Hubble has no names to match, so a flow it would drop is not simulated.
+- **A `toCIDR`, `toCIDRSet` or CIDR-deny prefix that no live policy uses yet**, for traffic to an IP inside it: Cilium gives an IP a `cidr:` label only for prefixes a live policy references, so those flows are not simulated rather than guessed. Applying a policy that names the prefix (even one that allows it) makes them judgeable. `toEntities: world` isn't affected.
 - **HTTP rules outside the modelled subset** (deny or tiered rules, listeners, SNI, secret-backed headers), or when Hubble redacts URL queries.
 - **Constructs a newer Cilium removed** or deprecated, such as `fromRequires`: the candidate is rejected. `guardbee compat` lists them.
 
