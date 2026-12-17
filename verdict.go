@@ -828,8 +828,10 @@ func judgeFlow(logger *slog.Logger, baseline, candidate *verdictEngine, f *flowp
 
 	// Without destination_names (the source's DNS doesn't go through the DNS
 	// proxy) nothing says whether the candidate's toFQDNs would select this
-	// IP, so a drop on egress is withheld rather than reported.
-	if baseAllow && !candEg && len(candidate.fqdn) > 0 && len(f.GetDestinationNames()) == 0 && fqdnCandidate(dst) {
+	// IP, so a drop on egress is withheld rather than reported. Only
+	// selectors of rules selecting this source could lift its egress drop;
+	// another workload's toFQDNs must not hide it.
+	if baseAllow && !candEg && fqdnSelectsSource(candidate.fqdn, src) && len(f.GetDestinationNames()) == 0 && fqdnCandidate(dst) {
 		counts.notSimulated++
 		return nil
 	}
