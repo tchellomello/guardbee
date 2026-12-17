@@ -30,7 +30,9 @@ func TestIPFamiliesDecideWorldLabelOfCIDRRules(t *testing.T) {
 	logger := slog.Default()
 	src := &flowpb.Endpoint{Identity: 3000, Labels: []string{"k8s:app=server", "k8s:io.kubernetes.pod.namespace=chase"}}
 	world := func(id uint32, lbl string) *flowpb.Flow {
-		return &flowpb.Flow{Source: src, Destination: &flowpb.Endpoint{Identity: id, Labels: []string{lbl}},
+		// An IP outside every non-zero prefix below: these cases are about
+		// the world label, not about a CIDR the peer has no cidr: label for.
+		return &flowpb.Flow{Source: src, Destination: &flowpb.Endpoint{Identity: id, Labels: []string{lbl}}, IP: &flowpb.IP{Destination: "1.1.1.1"},
 			L4: &flowpb.Layer4{Protocol: &flowpb.Layer4_TCP{TCP: &flowpb.TCP{DestinationPort: 80}}}}
 	}
 	plainWorld := world(uint32(identity.ReservedIdentityWorld), "reserved:world")
